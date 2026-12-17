@@ -1,0 +1,222 @@
+/* Win95 kit. Copy inline for single-file apps.
+   Surfaces: .out = raised, .in = sunken. Window = .win.out > .title + .menu + .body */
+:root{--face:#c0c0c0;--hi:#fff;--lo:#808080;--dk:#000;--navy:#000080;--teal:#008080}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;min-height:100vh;background:var(--teal);font:12px/1.35 Tahoma,"MS Sans Serif","Segoe UI",sans-serif;color:#000;padding:24px 12px 40px}
+.out{box-shadow:inset -1px -1px var(--dk),inset 1px 1px var(--hi),inset -2px -2px var(--lo),inset 2px 2px #dfdfdf;background:var(--face)}
+.in{box-shadow:inset -1px -1px var(--hi),inset 1px 1px var(--lo),inset -2px -2px #dfdfdf,inset 2px 2px var(--dk);background:#fff}
+.win{max-width:1180px;margin:0 auto;padding:3px}
+.title{background:linear-gradient(90deg,var(--navy),#1084d0);color:#fff;font-weight:bold;padding:3px 4px 3px 6px;display:flex;align-items:center;gap:6px}
+.title .ctl{margin-left:auto;display:flex;gap:2px}
+.title .ctl span{width:16px;height:14px;font:bold 10px/12px monospace;color:#000;text-align:center}
+/* Menu bar: click a title to open, hover to slide between open menus, Esc / click away closes.
+   Alt+letter opens the menu whose title has that <u>letter</u>; arrows move, Enter picks. */
+.menu{display:flex;padding:2px 2px 3px;position:relative;z-index:20;user-select:none}
+.menu .mi{position:relative}
+.menu .mt{background:none;border:0;padding:2px 7px;font:inherit;color:inherit;cursor:default}
+.menu .mi.open .mt{background:var(--navy);color:#fff}
+.menu .mt:focus-visible{outline:1px dotted #000;outline-offset:-2px}
+.menu .dd{display:none;position:absolute;top:100%;left:0;min-width:200px;padding:3px}
+.menu .mi.open .dd{display:block}
+.menu .dd button{display:flex;width:100%;gap:24px;justify-content:space-between;background:none;border:0;padding:3px 10px 3px 20px;font:inherit;text-align:left;cursor:default;white-space:nowrap}
+.menu .dd button:hover,.menu .dd button:focus{background:var(--navy);color:#fff;outline:0}
+.menu .dd button:disabled{color:var(--lo);text-shadow:1px 1px #fff;background:none}
+.menu .dd kbd{font:inherit}
+.menu .dd hr{border:0;border-top:1px solid var(--lo);border-bottom:1px solid #fff;margin:3px 2px}
+.menu u{text-decoration:underline}
+.body{padding:8px}
+button.b{font:inherit;padding:4px 14px;min-width:76px;border:0;cursor:pointer}
+button.b.sm{padding:2px 8px;min-width:0}
+button.b:active:not(:disabled){box-shadow:inset 1px 1px var(--dk),inset -1px -1px var(--hi),inset 2px 2px var(--lo)}
+button.b:disabled{color:var(--lo);text-shadow:1px 1px #fff;cursor:default}
+button.b.def{outline:1px solid #000;outline-offset:-1px}
+fieldset{border:0;margin:10px 0 0;padding:14px 10px 10px;position:relative;box-shadow:inset -1px -1px var(--hi),inset 1px 1px var(--lo),inset -2px -2px var(--lo),inset 2px 2px var(--hi)}
+legend{position:absolute;top:-8px;left:8px;background:var(--face);padding:0 4px}
+.lv{overflow:auto;max-height:440px;padding:2px}
+table{border-collapse:collapse;width:100%;background:#fff}
+th{position:sticky;top:0;text-align:left;font-weight:normal;padding:3px 6px;white-space:nowrap}
+td{padding:3px 6px;white-space:nowrap;border-bottom:1px dotted #ddd;vertical-align:top}
+tr.sel td{background:var(--navy);color:#fff}
+tr.sel td .fp{color:#fff}
+tr.manual td{background:#f4f4ea}
+.fp{font-family:"Lucida Console",Monaco,monospace;font-size:11px;color:var(--navy);cursor:pointer;text-decoration:underline dotted}
+.led{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:5px;vertical-align:-1px;box-shadow:inset -1px -1px rgba(0,0,0,.4),inset 1px 1px rgba(255,255,255,.6)}
+.ok{background:#0c0}.due-soon{background:#fc0}.overdue,.error{background:#e00}
+.warn{color:#a00}
+.small{font-size:11px;color:#444}
+.wrap{white-space:normal;max-width:300px}
+tr.sel .small,tr.sel .warn{color:#ffd}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+label{white-space:nowrap}
+input[type=text],input[type=password],input[type=date]{font:inherit;border:0;padding:4px 5px;min-width:0}
+.progress{height:20px;padding:3px;display:flex;gap:2px;overflow:hidden;flex:1 1 200px}
+.progress i{width:9px;flex:none;background:var(--navy)}
+.status{display:flex;gap:2px;margin-top:6px}
+.status div{padding:2px 6px;flex:1;background:var(--face)}
+.status div:first-child{flex:3}
+.log{height:110px;overflow:auto;padding:4px;font-family:"Lucida Console",Monaco,monospace;font-size:11px}
+.modal{position:fixed;inset:0;display:none;align-items:center;justify-content:center;background:rgba(0,0,0,.15)}
+.modal .win{width:min(560px,94vw)}
+.modal ul{margin:6px 0;padding-left:18px}
+.form{display:grid;grid-template-columns:auto 1fr;gap:6px 8px;align-items:center}
+.icon{font-size:28px;line-height:1}
+.hint{background:#ffffe1;border:1px solid #000;padding:6px 8px;margin-top:8px}
+
+/* ---------------------------------------------------------------- Party Line */
+html,body{height:100%}
+body{padding:10px;min-height:0;overflow:hidden}
+.win.app{max-width:1280px;height:100%;display:flex;flex-direction:column}
+.app .body{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) 290px;grid-template-rows:minmax(0,1fr) auto;gap:8px}
+.logwrap,.side,.composer{min-width:0}
+.logwrap{grid-column:1;grid-row:1;min-height:0;display:flex;flex-direction:column}
+.side{grid-column:2;grid-row:1 / span 2;min-height:0;display:flex;flex-direction:column;gap:6px}
+.composer{grid-column:1;grid-row:2}
+.room{flex:1;min-height:0;overflow-y:auto;padding:6px 8px;font-size:12px}
+.day{margin:10px 0 6px;text-align:center;color:var(--lo);font-size:11px}
+.day span{background:#fff;padding:0 8px}
+.day:before{content:"";display:block;border-top:1px solid #ccc;margin-bottom:-7px}
+.msg{padding:5px 6px 6px;border-bottom:1px dotted #ddd}
+.msg.mine{background:#ffffe1;border-left:3px solid var(--navy);padding-left:8px}
+.msg.out{background:#f3f3f3}
+.msg.flash{animation:flash 1.6s ease-out}
+@keyframes flash{from{background:#cfe3ff}}
+.hdr{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 6px}
+.hdr time{color:#666;font-size:11px;font-family:"Lucida Console",Monaco,monospace;min-width:58px}
+.who{font-weight:bold;cursor:pointer}
+.who:hover{text-decoration:underline}
+.arrow{color:#666}
+.subj{font-weight:bold;margin:2px 0 0 64px}
+.txt{white-space:pre-wrap;word-break:break-word;margin:2px 0 0 64px;line-height:1.4}
+.txt.clamp{max-height:7.2em;overflow:hidden;-webkit-mask-image:linear-gradient(#000 60%,transparent)}
+.more{margin:2px 0 0 64px}
+.chip{font-size:10px;padding:0 5px;border:1px solid #999;background:#fff;color:#333;border-radius:2px;white-space:nowrap}
+.chip.sent{border-color:#888}.chip.queued{border-color:#b80;color:#850}.chip.read{border-color:#06a;color:#06a}
+.chip.replied{border-color:#080;color:#060;background:#efe}.chip.failed{border-color:#c00;color:#c00;background:#fee}
+.chip.ext{color:#666}
+.reply{margin:6px 0 0 64px;padding:4px 8px;background:#fff;box-shadow:inset 1px 1px var(--lo),inset -1px -1px var(--hi)}
+.reply .txt,.reply .subj,.reply .more{margin-left:0}
+.typing:after{content:"…";animation:dots 1.2s steps(3,end) infinite}
+@keyframes dots{0%{content:"."}33%{content:".."}66%{content:"..."}}
+.empty{color:#666;padding:30px;text-align:center}
+.sess{flex:1;min-height:0;overflow-y:auto;padding:2px}
+.srow{display:flex;align-items:flex-start;gap:5px;padding:4px 4px;border-bottom:1px dotted #ddd;cursor:default}
+.srow.focus{background:var(--navy);color:#fff}
+.srow.focus .small{color:#ddd}
+.srow input{margin:2px 0 0}
+.srow .nm{font-weight:bold;word-break:break-word}
+.srow .meta{display:block}
+.grey{background:#999}
+.to{margin-bottom:4px;color:#333}
+.to b{color:#000}
+.cbox{display:flex;gap:6px;align-items:stretch}
+textarea{font:inherit;border:0;padding:5px;resize:none;flex:1;height:64px;min-width:0}
+textarea:focus,input:focus-visible{outline:1px dotted #000;outline-offset:-3px}
+.cbox .b{align-self:stretch;min-width:84px}
+.btnrow{display:flex;gap:4px}
+.status div{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.focusbar{background:#ffffe1;border:1px solid #000;padding:3px 6px;margin-bottom:4px;display:flex;gap:6px;align-items:center}
+.focusbar button{margin-left:auto}
+.modal .body{display:block}
+.modal .help p{margin:0 0 8px}
+/* Log / Sessions tabs: only on narrow screens, where the session list gets its own page. */
+.tabs{display:none}
+@media (max-width:1000px){
+  .app .body{grid-template-columns:minmax(0,1fr) 250px}
+}
+@media (max-width:760px){
+  body{padding:0}
+  .win.app{padding:2px}
+  .title{padding:4px 4px 4px 6px}
+  .tabs{display:flex;gap:2px;padding:4px 8px 0;margin-bottom:-1px;position:relative;z-index:1}
+  .tabs button{font:inherit;color:#000;border:0;padding:4px 14px 3px;background:var(--face);cursor:pointer;
+    box-shadow:inset 1px 1px var(--hi),inset -1px 0 var(--dk),inset -2px 0 var(--lo);border-radius:3px 3px 0 0}
+  .tabs button[aria-selected="true"]{font-weight:bold;padding-bottom:5px;margin-top:-2px}
+  .tabs button:focus-visible{outline:1px dotted #000;outline-offset:-4px}
+  .app .body{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto;padding:6px;border-top:1px solid var(--hi)}
+  .logwrap,.side,.composer{grid-column:1}
+  .side{grid-row:1;max-height:none;margin-top:10px}
+  .composer{grid-row:2}
+  .app:not(.sesstab) .side{display:none}
+  .app.sesstab .logwrap{display:none}
+  .subj,.txt,.more,.reply{margin-left:0}
+  .hdr time{min-width:0}
+  .room{padding:4px 6px}
+  textarea{height:56px;font-size:16px}  /* 16px keeps iOS from zooming in on focus */
+  .find input{font-size:16px}
+  .cbox .b{min-width:64px}
+  .status div:nth-child(2){display:none}
+  .needacts{margin-left:0}
+}
+.mrow{align-items:flex-start;flex-wrap:nowrap}
+.grow{flex:1}
+.mbtns{justify-content:center;margin-top:12px}
+
+/* posts: check-ins, help, joins */
+.msg.sys{padding:2px 6px;border-bottom:0;color:#666;font-size:11px}
+.msg.sys .who{font-weight:normal}
+.msg.post.checkin{background:#f4f8f4}
+.msg.post.help{background:#fff4f4;border-left:3px solid #c00;padding-left:8px}
+.msg.post.say{background:#f6f6ff}
+.icon-s{font-size:12px}
+.srow .checkin{display:block;margin-top:2px;font-size:11px;color:#222;white-space:normal;word-break:break-word}
+.srow .checkin.none{color:#888;font-style:italic}
+.srow.focus .checkin{color:#fff}
+code{font-family:"Lucida Console",Monaco,monospace;font-size:11px;background:#eee;padding:0 2px}
+.chip.held{border-color:#b60;color:#840;background:#fff3d6}
+.srow .holds{display:block;margin-top:1px;font-size:11px;color:#840}
+.srow.focus .holds{color:#ffd}
+.holdwarn{color:#840;font-size:11px}
+
+/* needs you */
+.needs{background:#fff3d6;border:1px solid #b60;padding:4px 6px 2px;margin-bottom:6px;max-height:38vh;overflow-y:auto}
+.needhdr{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:baseline;margin-bottom:2px;color:#840}
+.needhdr .small{color:#740}
+.needrow{padding:4px 0;border-top:1px dotted #d9a54a}
+.needrow .hdr .led{margin-right:0}
+.needacts{margin-left:auto;display:flex;gap:4px}
+a.b{color:#000;text-decoration:none;display:inline-block;font:inherit}
+.needwhy{margin:2px 0 0 15px;white-space:pre-wrap;word-break:break-word}
+.needwhy.small{color:#740}
+/* claims */
+.msg.post.claim{background:#f2f6fb;border-left:3px solid #1f4fa3;padding-left:8px}
+.msg.post.release{background:#f7f7f7}
+.msg.post.touch{background:#fff3d6;border-left:3px solid #b60;padding-left:8px}
+.sysname{font-family:"Lucida Console",Monaco,monospace;font-size:11px}
+.srow .claimrow{display:block;margin-top:1px;font-size:11px;color:#1f4fa3;white-space:normal;word-break:break-word}
+.srow.focus .claimrow{color:#cde}
+/* find + digest */
+.find{display:flex;gap:4px;align-items:stretch}
+.find input{flex:1;min-width:0;font:inherit;border:0;padding:3px 5px}
+.find select{font:inherit;max-width:72px}
+.results{max-height:60vh;overflow-y:auto;background:#fff;box-shadow:inset 1px 1px var(--lo),inset -1px -1px var(--hi);padding:2px 6px}
+.hit{padding:5px 2px;border-bottom:1px dotted #ddd}
+.hit .txt{margin-left:0}
+.hit.go{cursor:pointer}
+.hit.go:hover{background:#eef3ff}
+.txt.digest{margin:0 0 10px;max-height:60vh;overflow-y:auto;background:#fff;padding:6px;box-shadow:inset 1px 1px var(--lo),inset -1px -1px var(--hi)}
+.modal .win{width:min(680px,94vw)}
+
+/* a session messaging the owner through the relay */
+.msg.tome { background: #fff8d8; border-left: 3px solid #808000; }
+
+/* Pictures in a message (party-line shot): thumbnails that open full size. */
+.shots{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.shots a{display:block;line-height:0;border:2px solid;border-color:#808080 #fff #fff #808080;background:#fff}
+.shots a:focus-visible{outline:1px dotted #000;outline-offset:2px}
+.shots img{display:block;max-width:min(100%,320px);max-height:240px;width:auto;height:auto}
+@media (max-width:600px){.shots img{max-width:100%;max-height:none}}
+
+/* Keyboard focus: the Win95 dotted rectangle on every control. */
+button.b:focus-visible,a.b:focus-visible{outline:1px dotted #000;outline-offset:-4px}
+.srow input:focus-visible,.find select:focus-visible{outline:1px dotted #000;outline-offset:1px}
+.about a:focus-visible,.help a:focus-visible{outline:1px dotted #000;outline-offset:1px}
+
+/* First run and quiet days */
+.empty.howto{max-width:420px;margin:24px auto;padding:12px 14px;text-align:left;color:#222;background:#ffffe1;border:1px solid #000}
+.empty.howto b{display:block;margin-bottom:6px}
+.empty.howto p{margin:0 0 6px}
+.empty.howto p:last-child{margin-bottom:0}
+.sess .empty.howto{margin:8px 4px;padding:8px 10px}
+.about p{margin:0 0 8px}
+.about p:last-child{margin-bottom:0}

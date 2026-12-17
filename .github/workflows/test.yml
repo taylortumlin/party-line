@@ -1,0 +1,23 @@
+name: test
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  unit:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Python version
+        run: /usr/bin/python3 --version
+      - name: Unit tests (standard library only, no network)
+        run: /usr/bin/python3 -m unittest discover -s test -v
+      - name: Shell scripts parse
+        run: |
+          bash -n install.sh
+          bash -n uninstall.sh
+      - name: CLI compiles and prints its help
+        run: |
+          /usr/bin/python3 -c 'import sys; compile(open("bin/party-line").read(), "bin/party-line", "exec")'
+          /usr/bin/python3 bin/party-line --help

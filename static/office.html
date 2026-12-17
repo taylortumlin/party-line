@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="party-token" content="__PARTY_TOKEN__">
+<title>Party Line office</title>
+<link rel="stylesheet" href="office.css">
+<link rel="icon" href="icon.svg">
+</head>
+<body>
+<div class="win out" id="app">
+  <div class="title" id="title">
+    <span class="tt" id="tt">📞 Party Line office</span>
+    <div class="ctl" id="ctl">
+      <button type="button" class="out" id="bMini" title="Shrink to the title bar (double-click the title does the same)" aria-label="Shrink">_</button>
+      <button type="button" class="out" id="bHide" title="Hide. Control-Option-P brings it back." aria-label="Hide">×</button>
+    </div>
+  </div>
+  <div class="tbar" id="tbar" role="toolbar" aria-label="Office tools">
+    <button type="button" class="tb" data-act="compose" title="Message a session (N)"><i aria-hidden="true">✉️</i><span>Message</span></button>
+    <button type="button" class="tb" data-act="everyone" title="Message every session at once (E)"><i aria-hidden="true">📣</i><span>Everyone</span></button>
+    <button type="button" class="tb" data-act="find" title="Search everything said on Party Line (F)"><i aria-hidden="true">🔎</i><span>Find</span></button>
+    <button type="button" class="tb" data-act="digest" title="What happened today (D)"><i aria-hidden="true">📰</i><span>Digest</span></button>
+    <span class="sp"></span>
+    <button type="button" class="tb" data-act="sound" id="bSound" aria-label="Sound" aria-pressed="false" title="Sound is off. Turn on a small blip for messages and requests (S)"><i aria-hidden="true">🔇</i><span>Sound</span></button>
+    <button type="button" class="tb" data-act="room" aria-label="Chatroom" title="Open the full chatroom in the browser"><i aria-hidden="true">💬</i><span>Chatroom</span></button>
+  </div>
+  <div class="well in">
+    <div class="stage" id="stage">
+      <canvas id="cv" width="180" height="112" role="img" aria-label="The office: one worker per Claude Code session"></canvas>
+      <div class="over" id="over"></div>
+      <div class="tip" id="tip" hidden></div>
+    </div>
+  </div>
+  <button type="button" class="tick in" id="tick" aria-label="Latest message. Click to open it."><i class="av" aria-hidden="true"></i><span class="mq"><span id="tickT"></span></span></button>
+  <div class="lbar" id="lbar" role="group" aria-label="Show in the running chat">
+    <button type="button" class="fl" data-f="all" aria-pressed="true">All</button>
+    <button type="button" class="fl" data-f="tome" aria-pressed="false" title="Messages to you and from you">To me<b class="n" id="nTome" hidden></b></button>
+    <button type="button" class="fl" data-f="agents" aria-pressed="false" title="Sessions talking to each other">Agents</button>
+    <button type="button" class="fl" data-f="checkin" aria-pressed="false" title="What sessions say they are doing">Check-ins</button>
+  </div>
+  <ol class="log in" id="log" aria-label="Running chat"></ol>
+  <div class="sbar"><span id="st1">Connecting…</span><span id="st2" aria-live="polite"></span><span id="st3" title="Time"></span><i class="grip" aria-hidden="true"></i></div>
+  <div class="toasts" id="toasts" role="region" aria-label="Notifications" aria-live="polite"></div>
+
+  <div class="dlg out" id="dlg" role="dialog" aria-modal="true" aria-labelledby="dlgT" hidden>
+    <div class="title"><i class="av" id="dlgSw" aria-hidden="true" hidden></i><span class="tt" id="dlgT"></span><div class="ctl"><button type="button" class="out" id="dlgX" aria-label="Close">×</button></div></div>
+    <div class="bd">
+      <div id="dInfo"></div>
+      <ol class="hist in" id="dHist" hidden></ol>
+      <form id="dForm" autocomplete="off">
+        <div class="pick" id="dPick" hidden>
+          <label class="pk all"><input type="checkbox" id="dAll"><b>Everyone</b><span class="m" id="dAllN"></span></label>
+          <div class="pl in" id="dList" role="group" aria-label="Sessions to message"></div>
+        </div>
+        <div class="sum" id="dSum" hidden></div>
+        <div class="quick" id="dQuick" role="group" aria-label="Quick replies"></div>
+        <textarea class="in" id="dText" rows="3" maxlength="8000" placeholder="Message" aria-label="Message"></textarea>
+        <div class="row"><span class="hint">Enter sends. Shift+Enter starts a new line.</span><button class="b out" id="dSend" type="submit">Send</button></div>
+        <div class="note" id="dNote" aria-live="polite"></div>
+      </form>
+      <div class="links" id="dLinks"></div>
+    </div>
+  </div>
+</div>
+<script src="office.js"></script>
+</body>
+</html>
