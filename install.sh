@@ -5,11 +5,13 @@
 #   NO_DESKTOP=1 ./install.sh          skip building and (re)starting the desktop office app
 #   NO_TAILSCALE=1 ./install.sh        leave `tailscale serve` alone
 #   PARTY_LINE_TAILNET=1 ./install.sh  also publish the room on your tailnet (tailscale serve, never funnel)
-#   PARTY_LINE_OWNER=Alex ./install.sh the name the room shows for you (default: your macOS first name)
+#   PARTY_LINE_OWNER=Alex ./install.sh the name the room shows for you (default: your macOS first name),
+#                                      saved in ~/.party-line/config.json (same as `party-line set-owner`)
 #   PARTY_LINE_NOTIFY_SCRIPT=/path/to/script ./install.sh   send the evening digest through that script
 #   PARTY_LINE_PORT=8796, PARTY_LINE_GUARD_URL=..., and the other PARTY_LINE_* settings in the README
 # Settings are kept across upgrades: every PARTY_LINE_* already in the installed server's launchd
-# plist stays unless you set it again. Check an install with `party-line doctor`; remove it with
+# plist stays unless you set it again (the owner's name, which lives in config.json, is the exception;
+# an older install's PARTY_LINE_OWNER moves there). Check an install with `party-line doctor`; remove it with
 # ./uninstall.sh. The app runs from ~/.local/share/party-line, never from this folder: files under
 # ~/Documents can hang a process when iCloud evicts them.
 set -euo pipefail
@@ -69,9 +71,21 @@ setting() {  # setting NAME DEFAULT
   OLD_ENV="$OLD_ENV" "$PY" -c 'import json, os, sys
 print(json.loads(os.environ["OLD_ENV"]).get(sys.argv[1], sys.argv[2]), end="")' "$name" "$def"
 }
-PORT="$(setting PARTY_LINE_PORT 8796)"
-[[ "$PORT" =~ ^[0-9]+$ ]] || die "PARTY_LINE_PORT must be a number (got \"$PORT\")."
+port_number() {  # PARTY_LINE_PORT: digits only, 1-65535 (leading zeros ignored); "" means 8796.
+  # Prints the plain number; fails on anything else. bin/party-line and server.py check it the same way.
+  if [[ -z "$1" ]]; then echo 8796; return 0; fi
+  [[ "$1" =~ ^0*([0-9]{1,5})$ ]] && (( 10#${BASH_REMATCH[1]} >= 1 && 10#${BASH_REMATCH[1]} <= 65535 )) || return 1
+  echo "$((10#${BASH_REMATCH[1]}))"
+}
+RAW_PORT="$(setting PARTY_LINE_PORT "")"
+if ! PORT="$(port_number "$RAW_PORT")"; then
+  if [[ -n "${PARTY_LINE_PORT+x}" ]]; then
+    die "PARTY_LINE_PORT must be a port number (1-65535), not '$RAW_PORT'."
+  fi
+  die "PARTY_LINE_PORT in $PLIST must be a port number (1-65535), not '$RAW_PORT'. Set it when you run this: PARTY_LINE_PORT=8796 ./install.sh"
+fi
 OLD_PORT="$(PARTY_LINE_PORT= ; unset PARTY_LINE_PORT; setting PARTY_LINE_PORT "")"
+if [[ -n "$OLD_PORT" ]]; then OLD_PORT="$(port_number "$OLD_PORT" || printf '%s' "$OLD_PORT")"; fi  # 08796 is 8796
 if [[ -n "$OLD_PORT" && "$OLD_PORT" != "$PORT" ]]; then
   warn "Moving the room from port $OLD_PORT to $PORT (PARTY_LINE_PORT is set in this shell)."
 fi
@@ -169,13 +183,31 @@ fi
 mv "$APP.new" "$APP"
 install -m 755 "$SRC/bin/party-line" "$BIN"
 
+# ---- the owner's name lives in config.json, where the server, the party-line command and the sessions'
+# guide all read it (the plist only reaches the server). PARTY_LINE_OWNER, if you pass it, wins; else a
+# name an earlier install kept in the plist moves over, unless config.json already has one.
+OWNER_KEEP=""  # 1: it could not be saved there, so the plist keeps it for now
+OLD_OWNER="$(unset PARTY_LINE_OWNER; setting PARTY_LINE_OWNER "")"
+if [[ -n "${PARTY_LINE_OWNER+x}" ]]; then
+  if [[ -n "${PARTY_LINE_OWNER//[[:space:]]/}" ]]; then
+    PARTY_LINE_DATA="$DATA" "$PY" "$BIN" set-owner "$PARTY_LINE_OWNER" || OWNER_KEEP=1
+  fi
+elif [[ -n "${OLD_OWNER//[[:space:]]/}" ]]; then
+  PARTY_LINE_DATA="$DATA" "$PY" "$BIN" set-owner --if-unset "$OLD_OWNER" || OWNER_KEEP=1
+fi
+if [[ -n "$OWNER_KEEP" ]]; then
+  warn "The owner's name was not saved in $DATA/config.json (see above), so the server's plist keeps it for now."
+fi
+
 # ---- the server's launchd agent (written with plistlib, so no value ever needs XML escaping)
 PL_OLD="$OLD_ENV" PL_PLIST="$PLIST" PL_LABEL="$LABEL" PL_PY="$PY" PL_APP="$APP" PL_DATA="$DATA" \
 PL_SET_PORT="$PORT" PL_SET_TS_HOST="$TS_HOST" PL_SET_TS_USERS="$TS_USERS" PL_SET_NOTIFY="$NOTIFY" \
-PL_SET_DIGEST_AT="$DIGEST_AT" "$PY" - <<'PYEOF'
+PL_SET_DIGEST_AT="$DIGEST_AT" PL_KEEP_OWNER="$OWNER_KEEP" "$PY" - <<'PYEOF'
 import json, os, plistlib
 e = os.environ
 installer_only = {"PARTY_LINE_NOTIFY_SCRIPT", "PARTY_LINE_SKIP", "PARTY_LINE_DATA"}
+if not e.get("PL_KEEP_OWNER"):
+    installer_only.add("PARTY_LINE_OWNER")  # saved in config.json instead (above)
 env = dict(json.loads(e["PL_OLD"]))  # kept from the installed plist
 env.update({k: v for k, v in e.items() if k.startswith("PARTY_LINE_")})  # the environment wins
 for k in ("PORT", "TS_HOST", "TS_USERS", "NOTIFY", "DIGEST_AT"):

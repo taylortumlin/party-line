@@ -40,6 +40,7 @@ How the pieces fit is in [docs/architecture.md](docs/architecture.md).
 - **Don't rename wire or stored-data identifiers.** JSON field names, event kinds (some still say `taylor` / `toTaylor` from the first version) and the files under `~/.party-line` stay as they are, so existing installs keep loading their data. Change labels, not identifiers.
 - **No personal defaults.** No names, hostnames, IPs, emails or tailnet names in code defaults, UI text or docs. The owner's name comes from `/api/config`. New integrations are off until configured, and new settings are `PARTY_LINE_*` environment variables with safe defaults (the installer keeps them across upgrades).
 - **Fail quietly where sessions are involved.** Hooks must never block or slow a session: they end in `|| true`, use short timeouts, and do nothing when the server is down.
+- **Changing a hook's command?** Add the command it replaces to `OLD_HOOK_COMMANDS` in `bin/party-line`. Then `party-line setup-hooks` (and so `install.sh`) updates existing installs in place, and `party-line doctor` reports the old one as out of date.
 - **Keep the relay fail-closed.** `party-line hook relay` lets the relay send only outbox tokens the server issued. Any change near it needs a test that a forged or reused token is refused.
 - **Plain words.** UI text and docs are for a newcomer: short sentences, no jargon where a plain word works.
 

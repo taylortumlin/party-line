@@ -2,13 +2,18 @@
 Run: /usr/bin/python3 -m unittest discover -s test    (from the party-line folder)
 If Claude Code changes its transcript format, these keep passing but the live room goes quiet:
 compare a real transcript with the shapes below (see README "If it breaks")."""
+import contextlib
+import io
 import json
 import os
+import shutil
+import subprocess
 import sys
 import stat
 import tempfile
 import threading
 import time
+import types
 import unittest
 from http.client import HTTPConnection
 from unittest import mock
@@ -670,6 +675,52 @@ class OwnerTest(unittest.TestCase):
 
     def test_module_constant(self):
         self.assertEqual(server.OWNER, "Robin")
+
+    def test_set_owner_writes_what_the_server_reads(self):
+        """`party-line set-owner` (what install.sh runs for PARTY_LINE_OWNER) and the server agree."""
+        self.config('{"keep": 1}')
+        cli = types.ModuleType("party_line_cli")
+        path = os.path.join(os.path.dirname(__file__), "..", "bin", "party-line")
+        with open(path) as fh:
+            exec(compile(fh.read(), path, "exec"), cli.__dict__)
+        with mock.patch.object(cli, "DATA", self.dir), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(cli.set_owner(["Jordan", "Lee"]), 0)
+        with self.pw("Casey Smith", "csmith"):
+            self.assertEqual(server.resolve_owner({}, self.dir), "Jordan Lee")
+            self.assertEqual(server.resolve_owner({"PARTY_LINE_OWNER": "Alex"}, self.dir), "Alex")   # env still first
+
+
+class PortTest(unittest.TestCase):
+    """PARTY_LINE_PORT: digits only, 1-65535, unset or empty = 8796. bin/party-line and install.sh
+    check it the same way (test_cli.py runs the same cases through both)."""
+    CASES = [("", 8796), ("8796", 8796), ("8797", 8797), ("1", 1), ("65535", 65535), ("08797", 8797),
+             ("000065535", 65535), ("0", None), ("00000", None), ("65536", None), ("123456", None),
+             ("abc", None), ("-1", None), ("+80", None), (" 8796", None), ("8796 ", None), ("8796\n", None),
+             ("87.96", None), ("0x1f", None), ("\u0668\u0667\u0669\u0666", None), ("9" * 40, None)]
+
+    def test_parse_port(self):
+        self.assertEqual(server.parse_port(None), 8796)
+        for value, port in self.CASES:
+            if port is None:
+                with self.assertRaises(ValueError, msg=repr(value)) as cm:
+                    server.parse_port(value)
+                self.assertEqual(str(cm.exception), "PARTY_LINE_PORT must be a port number (1-65535), not %r" % value)
+            else:
+                self.assertEqual(server.parse_port(value), port, repr(value))
+
+    def test_bad_port_stops_the_server_with_one_line(self):
+        root = tempfile.mkdtemp(prefix="party-line-port-")
+        self.addCleanup(shutil.rmtree, root, True)
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("PARTY_LINE_", "CLAUDE_CODE_"))}
+        env.update(HOME=root, CLAUDE_CONFIG_DIR=os.path.join(root, "claude"), PARTY_LINE_DATA=os.path.join(root, "data"),
+                   PARTY_LINE_PORT="abc", PARTY_LINE_RELAY="0", PARTY_LINE_CLAUDE="/usr/bin/false")
+        r = subprocess.run([sys.executable, os.path.join(os.path.dirname(__file__), "..", "server.py")],
+                           capture_output=True, text=True, env=env, timeout=30)
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertEqual(r.stdout, "")
+        self.assertRegex(r.stderr, r"\A\d\d:\d\d:\d\d Party Line can't start: PARTY_LINE_PORT must be a port "
+                                   r"number \(1-65535\), not 'abc'\n\Z")
+        self.assertFalse(os.path.exists(os.path.join(root, "data")))   # it stopped before touching anything
 
 
 class ConfigTest(unittest.TestCase):

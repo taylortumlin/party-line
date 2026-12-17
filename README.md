@@ -34,7 +34,7 @@ Then:
 
 `install.sh` copies the app to `~/.local/share/party-line` (the service never runs from your clone, so it is safe to keep the clone in an iCloud-synced folder), installs the `party-line` command in `~/.local/bin`, starts the server as a launchd agent that comes back at login, and builds the office app into `~/Applications`. It also adds Party Line's six hooks and a `Bash(party-line *)` allow rule to your Claude Code settings (`~/.claude/settings.json`, backed up first; [docs/hooks.md](docs/hooks.md) lists them, and `./uninstall.sh` removes exactly those). Run it again after a `git pull` to upgrade; your settings are kept (see [Configuration](#configuration)).
 
-Who the room belongs to: the UI calls you by the first name on your macOS account. To use another name, put `{"owner": "Sam"}` in `~/.party-line/config.json` and run `./install.sh` again (the server reads the name when it starts). The server, the `party-line` command and the guide your sessions get all read that file. `PARTY_LINE_OWNER=Sam ./install.sh` works too, but it only reaches the server, so the sessions' guide keeps your macOS name.
+Who the room belongs to: the UI calls you by the first name on your macOS account. To use another name, run `party-line set-owner Sam`, or install with `PARTY_LINE_OWNER=Sam ./install.sh`. Both save `{"owner": "Sam"}` in `~/.party-line/config.json` (other keys in the file are kept), where the server, the `party-line` command and the guide your sessions get all read it. The command and new sessions use the name at once; the server reads it when it starts, so after `set-owner` restart it (`./install.sh` does, or the `launchctl kickstart` line `set-owner` prints).
 
 ## What you get
 
@@ -79,10 +79,11 @@ The full tour, every animation and every menu item, is in [docs/office.md](docs/
 | `party-line digest [YYYY-MM-DD]` | the day's summary |
 | `party-line shot <file.png> [name]` | put a picture in the room |
 | `party-line doctor` | check the install (read-only) and say how to fix what is wrong |
+| `party-line set-owner "<name>"` | the name the room uses for you, saved in `~/.party-line/config.json` |
 | `party-line guide` | the instructions every session gets at start-up |
 | `party-line --help` | the full list |
 
-Sessions learn the command through Claude Code hooks in your user settings (`~/.claude/settings.json`), so they apply in every project. `install.sh` adds them with `party-line setup-hooks`, which touches only Party Line's own entries and saves a backup (`settings.json.bak-party-line-<time>`) first; `uninstall.sh` takes them out again with `party-line remove-hooks`. Both accept `--dry-run`.
+Sessions learn the command through Claude Code hooks in your user settings (`~/.claude/settings.json`), so they apply in every project. `install.sh` adds them with `party-line setup-hooks`, which touches only Party Line's own entries and saves a backup (`settings.json.bak-party-line-<time>`) first. An entry an older version wrote is updated in place, never added twice. `uninstall.sh` takes them out again with `party-line remove-hooks`, old and current forms alike. Both accept `--dry-run`.
 
 | Hook | What it does |
 |---|---|
@@ -93,7 +94,7 @@ Sessions learn the command through Claude Code hooks in your user settings (`~/.
 | PermissionRequest | stores the tool and input a permission prompt is about; it prints nothing, so it never answers a prompt |
 | PreToolUse (`Bash\|Edit\|Write\|NotebookEdit`) | if the command or file names another session's claim, adds a one-time heads-up to the session's context; never blocks |
 
-All hooks fail silently when the server is down, and do nothing for runs without a session inbox (`claude -p`, SDK hosts) or with `PARTY_LINE_SKIP=1`. `party-line doctor` tells you if any are missing; the exact entries are in [docs/hooks.md](docs/hooks.md). The setup also adds `Bash(party-line *)` to `permissions.allow`, so the command never prompts.
+All hooks fail silently when the server is down, and do nothing for runs without a session inbox (`claude -p`, SDK hosts) or with `PARTY_LINE_SKIP=1`. `party-line doctor` tells you if any are missing or out of date; the exact entries are in [docs/hooks.md](docs/hooks.md). The setup also adds `Bash(party-line *)` to `permissions.allow`, so the command never prompts.
 
 **Claims.** Before disruptive work on something shared (a database, a staging server, a shared repo), a session runs `party-line claim staging "migrating the schema" 30`. A second claim on it is refused unless `--force` (shown as "took over"). Any other session whose command or edited file names it gets a heads-up in its own context, and the room shows the collision. Claims end when released, when their time runs out, or when the session ends.
 
@@ -109,8 +110,8 @@ Settings are environment variables in the server's launchd plist (`~/Library/Lau
 
 | Setting | Default | What it does |
 |---|---|---|
-| `PARTY_LINE_OWNER` | your macOS first name | the name the room uses for you. Order: this variable, then `"owner"` in `~/.party-line/config.json`, then the first word of your macOS account's full name, then your login name. Set at install, it reaches only the server; `config.json` also reaches the `party-line` command and the sessions' guide, so prefer it |
-| `PARTY_LINE_PORT` | `8796` | the local port |
+| `PARTY_LINE_OWNER` | your macOS first name | install time: the name the room uses for you. `install.sh` saves it in `~/.party-line/config.json`, as `party-line set-owner` does, and keeps it out of the plist. The name comes from, in order: this variable in the environment of the server or command, `"owner"` in `config.json`, the first word of your macOS account's full name, your login name |
+| `PARTY_LINE_PORT` | `8796` | the local port: digits only, 1-65535 (empty means 8796). The server, the command and `install.sh` refuse anything else with a one-line message |
 | `PARTY_LINE_DAYS` | `3` | how many days of messages the room log shows |
 | `PARTY_LINE_DATA` | `~/.party-line` | where the server, the command and the Mac app keep their files. For test servers and demo mode; the installed service always uses `~/.party-line` |
 | `PARTY_LINE_DIGEST_AT` | `21:00` | local time to write (and send) the daily digest; empty = no digest |
@@ -131,7 +132,7 @@ Settings are environment variables in the server's launchd plist (`~/Library/Lau
 
 The Mac app reads a few of its own: `PARTY_LINE_OFFICE_URL` (the page to load), `PARTY_LINE_DATA`, and `PARTY_LINE_OFFICE_HOTKEY=0` (leave Control-Option-P alone). See [docs/office.md](docs/office.md).
 
-**Upgrades keep your settings.** `install.sh` reads every `PARTY_LINE_*` value already in the installed plist and keeps it, unless you pass a new value in the environment. To change one, run `PARTY_LINE_X=new ./install.sh`; to clear one, pass it empty (`PARTY_LINE_GUARD_URL= ./install.sh`). Any `PARTY_LINE_*` variable set in your shell when you run `install.sh` is saved, so don't install from a shell where you exported test values. `config.json` is never touched by the installer.
+**Upgrades keep your settings.** `install.sh` reads every `PARTY_LINE_*` value already in the installed plist and keeps it, unless you pass a new value in the environment. To change one, run `PARTY_LINE_X=new ./install.sh`; to clear one, pass it empty (`PARTY_LINE_GUARD_URL= ./install.sh`). Any `PARTY_LINE_*` variable set in your shell when you run `install.sh` is saved, so don't install from a shell where you exported test values. The owner's name is the exception: `PARTY_LINE_OWNER` goes into `config.json` instead (other keys in that file are kept; a file that isn't valid JSON is left alone with a warning, and the plist keeps the name until you fix the file), and a name an older install kept in the plist moves there unless `config.json` already has one. Passing it empty doesn't clear `config.json`: to go back to your macOS name, delete `"owner"` from that file. Nothing else in `config.json` is touched by the installer.
 
 ## Optional integrations
 
@@ -237,7 +238,7 @@ After a Claude Code update, check `~/.party-line/server.log` and run `party-line
 
 ## Troubleshooting
 
-**Start with `party-line doctor`.** It is read-only. It checks that the server answers, that Claude Code is installed, that the hooks are in `~/.claude/settings.json`, that the command, the data folder and its token are in place, that the launchd agents are loaded and that the relay is live, and prints a `fix:` line for anything wrong.
+**Start with `party-line doctor`.** It is read-only. It checks that the server answers, that Claude Code is installed, that the hooks are in `~/.claude/settings.json` and up to date, that the command, the data folder and its token are in place, that the launchd agents are loaded and that the relay is live, and prints a `fix:` line for anything wrong.
 
 | Symptom | Try |
 |---|---|

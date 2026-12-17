@@ -33,7 +33,26 @@ HOME = os.path.expanduser("~")
 CLAUDE_DIR = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(HOME, ".claude")
 PROJECTS = os.path.join(CLAUDE_DIR, "projects")
 SESSIONS = os.path.join(CLAUDE_DIR, "sessions")
-PORT = int(os.environ.get("PARTY_LINE_PORT", "8796"))
+DEFAULT_PORT = 8796
+
+
+def parse_port(value):
+    """PARTY_LINE_PORT as a number: digits only, 1-65535 (leading zeros are ignored); unset or empty
+    means 8796. Anything else raises ValueError with the one line to log. bin/party-line and
+    install.sh check it the same way."""
+    if not value:
+        return DEFAULT_PORT
+    m = re.fullmatch(r"0*([0-9]{1,5})", value)
+    if m and 1 <= int(m.group(1)) <= 65535:
+        return int(m.group(1))
+    raise ValueError("PARTY_LINE_PORT must be a port number (1-65535), not %r" % value)
+
+
+try:
+    PORT, PORT_ERROR = parse_port(os.environ.get("PARTY_LINE_PORT")), ""
+except ValueError as e:
+    # main() refuses to start, but importing (the tests) still works. 0 never names the real room.
+    PORT, PORT_ERROR = 0, str(e)
 LOOKBACK_S = float(os.environ.get("PARTY_LINE_DAYS", "3")) * 86400
 DATA_DIR = os.environ.get("PARTY_LINE_DATA") or os.path.join(HOME, ".party-line")
 SHOTS_DIR = os.path.join(DATA_DIR, "shots")      # pictures for the room: `party-line shot`, served at /shots/<name>.png
@@ -2249,6 +2268,9 @@ def scanner():
 
 
 def main():
+    if PORT_ERROR:
+        log("Party Line can't start: %s" % PORT_ERROR)
+        sys.exit(2)
     ensure_data_dir()
     global AGENT_TOKEN
     AGENT_TOKEN = load_agent_token()

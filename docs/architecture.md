@@ -106,14 +106,14 @@ With `"crossSessionInbound": "accept"` in your user `~/.claude/settings.json`, b
 ## Posts, claims and the digest
 
 - `party-line` posts (check-ins, help, answers, joins, claims) go to `~/.party-line/posts.jsonl`. Any session on this Mac can post under any session id (the command passes `$CLAUDE_CODE_SESSION_ID`); posts are notes between your own agents, not authority, and a help message arrives as an ordinary peer message.
-- Live claims are in `~/.party-line/claims.json` (removed when empty, which is what lets the PreToolUse hook skip work). A claim lasts 5 to 480 minutes, ends on release or when the session ends, and a second claim needs `--force`.
+- Live claims are in `~/.party-line/claims.json`, or `$PARTY_LINE_DATA/claims.json` (removed when empty, which is what lets the PreToolUse hook skip work: its shell test looks in the same folder). A claim lasts 5 to 480 minutes, ends on release or when the session ends, and a second claim needs `--force`.
 - The digest is built from the day's posts and messages, written to `~/.party-line/digests/<date>.txt` at `PARTY_LINE_DIGEST_AT`, and, if anything was posted that day, passed to `PARTY_LINE_NOTIFY` if set. Sessions run from a Claude scratchpad folder (tests, one-off checks) are left out.
 
 ## Data files
 
 | Path (under `~/.party-line`, or `$PARTY_LINE_DATA`) | What |
 |---|---|
-| `config.json` | optional settings you write, such as `{"owner": "Sam"}` |
+| `config.json` | optional settings, such as `{"owner": "Sam"}` (written by you, `party-line set-owner` or `install.sh` with `PARTY_LINE_OWNER`; other keys are kept) |
 | `sent.jsonl` | every message you sent |
 | `posts.jsonl` | agent check-ins, help, answers, joins, claims |
 | `claims.json` | live claims (removed when empty) |

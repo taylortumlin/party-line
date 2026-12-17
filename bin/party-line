@@ -13,7 +13,27 @@ import time
 import urllib.error
 import urllib.request
 
-PORT = os.environ.get("PARTY_LINE_PORT") or "8796"
+DEFAULT_PORT = 8796
+
+
+def parse_port(value):
+    """PARTY_LINE_PORT as a number: digits only, 1-65535 (leading zeros are ignored); unset or empty
+    means 8796. Anything else raises ValueError with the one line to show. server.py and install.sh
+    check it the same way."""
+    if not value:
+        return DEFAULT_PORT
+    m = re.fullmatch(r"0*([0-9]{1,5})", value)
+    if m and 1 <= int(m.group(1)) <= 65535:
+        return int(m.group(1))
+    raise ValueError("PARTY_LINE_PORT must be a port number (1-65535), not %r" % value)
+
+
+try:
+    PORT, PORT_ERROR = parse_port(os.environ.get("PARTY_LINE_PORT")), ""
+except ValueError as e:
+    # main() reports it and the hooks stand down. PORT stays unusable, so nothing falls back to 8796
+    # (that would send a test instance's traffic to the real room).
+    PORT, PORT_ERROR = None, str(e)
 URL = "http://127.0.0.1:%s/api/agent" % PORT
 DATA = os.environ.get("PARTY_LINE_DATA") or os.path.expanduser("~/.party-line")
 TOKEN_FILE = os.path.join(DATA, "agent.token")
@@ -39,9 +59,12 @@ Claude Code sessions on this Mac (http://127.0.0.1:%(port)s).
                                       that contains that path shows the picture in the chatroom
   party-line doctor                   check the install (read-only) and say how to fix what is wrong
   party-line guide                    the instructions every session gets at start-up
+  party-line set-owner "<name>"       the name the room uses for its owner (now %(owner)s), saved in
+                                      config.json in the data folder; the server shows it once restarted
 
 For install.sh / uninstall.sh: `party-line setup-hooks|remove-hooks [settings.json] [--dry-run]`
-adds or removes only Party Line's hooks and its "Bash(party-line *)" allow rule.
+adds (or updates) or removes only Party Line's hooks and its "Bash(party-line *)" allow rule, and
+`party-line set-owner --if-unset "<name>"` saves a name only if config.json has none yet.
 Also the Claude Code hook handler: `party-line hook session-start|prompt|notify|permission|pretool|session-end|relay`
 (reads the hook JSON on stdin). Python 3.9 standard library only."""
 
@@ -106,6 +129,8 @@ def guide():
 
 
 def call(payload, timeout=8.0):
+    if PORT_ERROR:
+        return {"ok": False, "error": PORT_ERROR}
     try:
         with open(TOKEN_FILE) as fh:
             token = fh.read().strip()
@@ -163,7 +188,8 @@ def hook(kind):
         return relay_hook(data, sid)
     # Only sessions that can receive cross-session messages take part: interactive and
     # background sessions. `claude -p` runs and SDK hosts have no inbox and are left alone.
-    if os.environ.get("PARTY_LINE_SKIP") or not os.environ.get("CLAUDE_CODE_MESSAGING_SOCKET"):
+    # A PARTY_LINE_PORT that isn't a port keeps them out too, quietly (the command itself says why).
+    if PORT_ERROR or os.environ.get("PARTY_LINE_SKIP") or not os.environ.get("CLAUDE_CODE_MESSAGING_SOCKET"):
         return 0
     if kind == "session-start":
         source = data.get("source") or "startup"
@@ -212,6 +238,9 @@ def relay_hook(data, sid):
         print(json.dumps({"hookSpecificOutput": out}))
         return 0
     try:
+        if PORT_ERROR:
+            return decide(False, "The relay hook can't reach Party Line (%s); nothing was sent. End your turn."
+                          % PORT_ERROR)
         inp = data.get("tool_input") or {}
         if data.get("tool_name") != "SendMessage" or not isinstance(inp, dict):
             return decide(False, "The Party Line relay only sends the messages Party Line queues for it.")
@@ -312,6 +341,10 @@ def shot(rest):
 # uninstall.sh removes them with `party-line remove-hooks`; both recognise Party Line's entries by
 # "/party-line" plus "hook <kind>" in the command, and leave everything else in the file alone.
 CLI_CMD = '"$HOME/.local/bin/party-line"'
+# The PreToolUse hook fires before every Bash, Edit and Write call, so a shell test decides whether to
+# start Python at all: only while claims.json in the command's data folder ($PARTY_LINE_DATA, else
+# ~/.party-line) is non-empty, which is only while some session holds a claim.
+CLAIMS_TEST = '[ -s "${PARTY_LINE_DATA:-$HOME/.party-line}/claims.json" ]'
 HOOK_SPECS = [  # (event, matcher or None, kind, command, timeout)
     ("SessionStart", None, "session-start", CLI_CMD + " hook session-start 2>/dev/null || true", 5),
     ("UserPromptSubmit", None, "prompt", CLI_CMD + " hook prompt 2>/dev/null || true", 3),
@@ -319,8 +352,14 @@ HOOK_SPECS = [  # (event, matcher or None, kind, command, timeout)
     ("PermissionRequest", "*", "permission", CLI_CMD + " hook permission >/dev/null 2>&1 || true", 3),
     ("SessionEnd", None, "session-end", CLI_CMD + " hook session-end >/dev/null 2>&1 || true", 3),
     ("PreToolUse", "Bash|Edit|Write|NotebookEdit", "pretool",
-     '[ -s "$HOME/.party-line/claims.json" ] && ' + CLI_CMD + " hook pretool 2>/dev/null || true", 5),
+     CLAIMS_TEST + " && " + CLI_CMD + " hook pretool 2>/dev/null || true", 5),
 ]
+# The exact commands earlier versions wrote, by kind. setup-hooks rewrites an entry that still has one
+# to the command above, in place, and doctor reports it as out of date. An entry of ours with any
+# other command was edited by hand and is left alone. When a command above changes, add the old one.
+OLD_HOOK_COMMANDS = {
+    "pretool": ('[ -s "$HOME/.party-line/claims.json" ] && "$HOME/.local/bin/party-line" hook pretool 2>/dev/null || true',),
+}
 ALLOW_RULE = "Bash(party-line *)"
 
 
@@ -333,22 +372,57 @@ def is_ours(cmd, kind=None):
     return "/party-line" in cmd and (kind is None or ("hook " + kind) in cmd)
 
 
-def hooks_present(settings):
-    """The hook kinds settings.json already runs Party Line for."""
-    found = set()
+def find_hooks(settings, event, kind):
+    """Party Line's entries for one hook kind under settings["hooks"][event], as (group, entry) pairs
+    (the dicts themselves, so a caller can change them in place)."""
     hooks = settings.get("hooks") if isinstance(settings, dict) else None
-    for event, _m, kind, _c, _t in HOOK_SPECS:
-        groups = hooks.get(event) if isinstance(hooks, dict) else None
-        for g in groups if isinstance(groups, list) else []:
-            for h in (g.get("hooks") if isinstance(g, dict) else None) or []:
-                if isinstance(h, dict) and is_ours(h.get("command"), kind):
-                    found.add(kind)
+    groups = hooks.get(event) if isinstance(hooks, dict) else None
+    found = []
+    for g in groups if isinstance(groups, list) else []:
+        inner = g.get("hooks") if isinstance(g, dict) else None
+        for h in inner if isinstance(inner, list) else []:
+            if isinstance(h, dict) and is_ours(h.get("command"), kind):
+                found.append((g, h))
     return found
 
 
+def hook_states(settings):
+    """{kind: state} for each of Party Line's hooks, in HOOK_SPECS order: "ok" (the current command),
+    "old" (an entry still has a command an earlier version wrote; setup-hooks updates it), "edited"
+    (ours, but changed by hand: left alone) or "missing"."""
+    states = {}
+    for event, _m, kind, cmd, _t in HOOK_SPECS:
+        cmds = [h.get("command") for _g, h in find_hooks(settings, event, kind)]
+        if any(c in OLD_HOOK_COMMANDS.get(kind, ()) for c in cmds):
+            states[kind] = "old"
+        elif cmd in cmds:
+            states[kind] = "ok"
+        else:
+            states[kind] = "edited" if cmds else "missing"
+    return states
+
+
+def drop_hooks(hooks, event, doomed):
+    """Take these entries (matched by identity) out of hooks[event], with any group they leave empty."""
+    kept = []
+    for g in hooks.get(event) or []:
+        inner = g.get("hooks") if isinstance(g, dict) else None
+        if isinstance(inner, list) and any(h is d for h in inner for d in doomed):
+            inner = [h for h in inner if not any(h is d for d in doomed)]
+            if not inner:
+                continue
+            g["hooks"] = inner
+        kept.append(g)
+    if kept:
+        hooks[event] = kept
+    else:
+        del hooks[event]
+
+
 def edit_settings(path, add, dry=False):
-    """Add (or remove) only Party Line's hooks and allow rule. Backs the file up before changing it,
-    writes nothing when there is nothing to change, and refuses a file it can't parse."""
+    """Add (or remove) only Party Line's hooks and allow rule. Adding also brings an entry an earlier
+    version wrote up to date, in place, so the file never runs a hook twice. Backs the file up before
+    changing it, writes nothing when there is nothing to change, and refuses a file it can't parse."""
     try:
         with open(path, encoding="utf-8") as fh:
             text = fh.read()
@@ -364,13 +438,22 @@ def edit_settings(path, add, dry=False):
         return 1
     changes = []
     if add:
-        have = hooks_present(settings)
         hooks = settings.setdefault("hooks", {})
         if not isinstance(hooks, dict):
             print("party-line: \"hooks\" in %s is not an object; not changing it." % path, file=sys.stderr)
             return 1
         for event, matcher, kind, cmd, timeout in HOOK_SPECS:
-            if kind in have:
+            found = find_hooks(settings, event, kind)
+            old = [(g, h) for g, h in found if h.get("command") in OLD_HOOK_COMMANDS.get(kind, ())]
+            if old and not any(h.get("command") == cmd for _g, h in found):
+                # In place: same group, same position, same timeout; only the command changes.
+                old.pop(0)[1]["command"] = cmd
+                changes.append("update the %s hook (party-line hook %s) to the current command" % (event, kind))
+            if old:  # another copy of an old command would run the hook twice
+                drop_hooks(hooks, event, [h for _g, h in old])
+                changes.append("remove %d out-of-date extra %s hook%s (party-line hook %s)"
+                               % (len(old), event, "" if len(old) == 1 else "s", kind))
+            if found:  # current, just updated, or edited by hand
                 continue
             group = {"hooks": [{"type": "command", "command": cmd, "timeout": timeout}]}
             if matcher:
@@ -469,6 +552,41 @@ def find_claude():
     return None
 
 
+def service_label():
+    """The server's launchd label, com.<login>.party-line (install.sh names it the same way)."""
+    user = os.environ.get("USER") or ""
+    try:
+        import pwd
+        user = pwd.getpwuid(os.getuid()).pw_name
+    except Exception:
+        pass
+    return "com.%s.party-line" % user
+
+
+def settings_checks(settings, path):
+    """What doctor says about Party Line's entries in a parsed settings.json, as
+    (status, what, fix, essential) tuples."""
+    states = hook_states(settings)
+    missing = [k for k, s in states.items() if s == "missing"]
+    old = [k for k, s in states.items() if s == "old"]
+    out = []
+    if missing:
+        out.append(("FAIL", "hooks missing from %s: %s" % (path, ", ".join(missing)),
+                    "run ./install.sh (or: party-line setup-hooks)", True))
+    if old:
+        out.append(("warn", "out-of-date Party Line hook%s in %s: %s" % ("s" if len(old) > 1 else "", path, ", ".join(old)),
+                    "run party-line setup-hooks (or re-run ./install.sh)", False))
+    if not missing and not old:
+        out.append(("ok", "all %d Party Line hooks are in %s" % (len(HOOK_SPECS), path), None, False))
+    allow = (settings.get("permissions") or {}).get("allow") if isinstance(settings.get("permissions"), dict) else None
+    if isinstance(allow, list) and ALLOW_RULE in allow:
+        out.append(("ok", "the %s allow rule is set, so the command never prompts" % ALLOW_RULE, None, False))
+    else:
+        out.append(("warn", "no %s allow rule: sessions will ask before every party-line command" % ALLOW_RULE,
+                    "run ./install.sh (or: party-line setup-hooks)", False))
+    return out
+
+
 def doctor():
     """Read-only checks of a Party Line install. Exits 1 when something essential is broken."""
     bad = []
@@ -480,13 +598,7 @@ def doctor():
         if status == "FAIL" and essential:
             bad.append(what)
 
-    user = os.environ.get("USER") or ""
-    try:
-        import pwd
-        user = pwd.getpwuid(os.getuid()).pw_name
-    except Exception:
-        pass
-    label = "com.%s.party-line" % user
+    label = service_label()
     base = "http://127.0.0.1:%s" % PORT
 
     code, cfg = get_json(base + "/api/config")
@@ -526,19 +638,8 @@ def doctor():
         settings = None
         line("FAIL", "can't read %s (%s)" % (sp, e), "fix the JSON in that file, then run ./install.sh", essential=True)
     if settings is not None:
-        have = hooks_present(settings)
-        missing = [kind for _e, _m, kind, _c, _t in HOOK_SPECS if kind not in have]
-        if not missing:
-            line("ok", "all %d Party Line hooks are in %s" % (len(HOOK_SPECS), sp))
-        else:
-            line("FAIL", "hooks missing from %s: %s" % (sp, ", ".join(missing)),
-                 "run ./install.sh (or: party-line setup-hooks)", essential=True)
-        allow = (settings.get("permissions") or {}).get("allow") if isinstance(settings.get("permissions"), dict) else None
-        if isinstance(allow, list) and ALLOW_RULE in allow:
-            line("ok", "the %s allow rule is set, so the command never prompts" % ALLOW_RULE)
-        else:
-            line("warn", "no %s allow rule: sessions will ask before every party-line command" % ALLOW_RULE,
-                 "run ./install.sh (or: party-line setup-hooks)")
+        for status, what, fix, essential in settings_checks(settings, sp):
+            line(status, what, fix, essential)
 
     on_path = shutil.which("party-line")
     installed = os.path.expanduser("~/.local/bin/party-line")
@@ -612,16 +713,89 @@ def doctor():
     return 0
 
 
+# --------------------------------------------------------------------------- config.json
+def set_owner(rest):
+    """`party-line set-owner [--if-unset] <name>`: save the owner's name as "owner" in
+    <data dir>/config.json, where the server, this command and the sessions' guide all read it.
+    Other keys in the file are kept, the folder stays 0700 and the file is written 0600. A file that
+    isn't a JSON object is left alone. With --if-unset (install.sh moving a name an earlier install
+    kept in the server's plist) a name already in the file wins."""
+    if_unset = "--if-unset" in rest
+    words = [a for a in rest if a != "--if-unset"]
+    name = clean_owner(" ".join(words))
+    if not name or any(a.startswith("-") for a in words):  # `set-owner --help` must not rename anyone
+        print('usage: party-line set-owner "<name>"', file=sys.stderr)
+        return 2
+    path = os.path.join(DATA, "config.json")
+    try:
+        with open(path, encoding="utf-8") as fh:
+            text = fh.read()
+        cfg = json.loads(text) if text.strip() else {}
+    except FileNotFoundError:
+        cfg = {}
+    except (OSError, ValueError) as e:
+        print("party-line: can't read %s (%s); left it as it is. Fix it, then run this again." % (path, e),
+              file=sys.stderr)
+        return 1
+    if not isinstance(cfg, dict):
+        print("party-line: %s is not a JSON object; left it as it is." % path, file=sys.stderr)
+        return 1
+    have = clean_owner(cfg.get("owner")) if isinstance(cfg.get("owner"), str) else ""
+    if if_unset and have:
+        print("owner stays %s (already in %s)" % (have, path))
+        return 0
+    if cfg.get("owner") == name:
+        print("owner is already %s (%s)" % (name, path))
+        return 0
+    cfg["owner"] = name
+    os.makedirs(DATA, mode=0o700, exist_ok=True)
+    try:  # like the server: take group and other access off a folder that has them
+        st = os.stat(DATA)
+        if st.st_uid == os.getuid() and st.st_mode & 0o077:
+            os.chmod(DATA, st.st_mode & 0o700)
+    except OSError:
+        pass
+    real = os.path.realpath(path)  # a symlinked config.json stays a symlink
+    tmp = "%s.tmp-%d" % (real, os.getpid())
+    try:
+        with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as fh:
+            os.fchmod(fh.fileno(), 0o600)
+            json.dump(cfg, fh, indent=2, ensure_ascii=False)
+            fh.write("\n")
+        os.replace(tmp, real)
+    except OSError as e:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        print("party-line: can't write %s (%s)" % (path, e.strerror or e), file=sys.stderr)
+        return 1
+    print("owner set to %s in %s" % (name, path))
+    print("The party-line command and new sessions use it now; the room shows it when the server next starts "
+          "(./install.sh restarts it, or run: launchctl kickstart -k gui/%d/%s)." % (os.getuid(), service_label()))
+    return 0
+
+
+OFFLINE_COMMANDS = ("guide", "setup-hooks", "remove-hooks", "set-owner", "shot")  # never use the port
+
+
 def main(argv):
-    if not argv or argv[0] in ("-h", "--help", "help-me"):
+    cmd, rest = (argv[0], argv[1:]) if argv else ("--help", [])
+    if cmd == "hook":
+        kind = rest[0] if rest else ""
+        try:
+            return hook(kind)
+        except Exception as e:
+            if kind == "relay":  # fail closed: exit 2 blocks the relay's call
+                print("The relay hook failed (%s); nothing was sent." % type(e).__name__, file=sys.stderr)
+                return 2
+            return 0  # any other hook must never break a session
+    if PORT_ERROR and cmd not in OFFLINE_COMMANDS:
+        print("party-line: " + PORT_ERROR, file=sys.stderr)
+        return 2
+    if cmd in ("-h", "--help", "help-me"):
         print(HELP % {"owner": owner_name(), "port": PORT})
         return 0
-    cmd, rest = argv[0], argv[1:]
-    if cmd == "hook":
-        try:
-            return hook(rest[0] if rest else "")
-        except Exception:  # a hook must never break a session
-            return 0
     if cmd == "guide":
         print(guide())
         return 0
@@ -631,6 +805,8 @@ def main(argv):
         dry = "--dry-run" in rest
         paths = [a for a in rest if a != "--dry-run"]
         return edit_settings(paths[0] if paths else settings_path(), cmd == "setup-hooks", dry)
+    if cmd == "set-owner":
+        return set_owner(rest)
     if cmd == "shot":
         return shot(rest)
     sid = session_id()
