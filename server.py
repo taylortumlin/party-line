@@ -110,6 +110,7 @@ def read_version(path=None):
 
 OWNER = resolve_owner()   # computed once, at startup
 VERSION = read_version()
+BOOT = secrets.token_hex(4)   # this run of the server: pages start their revs over when it changes
 SCAN_EVERY_S = 2.0
 MAX_TEXT = 8000
 MAX_REPLY = 12000
@@ -2095,7 +2096,7 @@ def poll(since):
                              for c in claims_of(s["sid"])]
             sessions.append(row)
         relay = ROOM.relay
-        return {"rev": ROOM.rev, "events": evs, "sessions": sessions, "needs": needs(),
+        return {"rev": ROOM.rev, "boot": BOOT, "version": VERSION, "events": evs, "sessions": sessions, "needs": needs(),
                 "relay": {"on": RELAY_ON, "live": bool(relay), "status": relay["status"] if relay else None},
                 "guard": dict(GUARD, findings=list(GUARD["findings"])),
                 "stats": {"files": len(ROOM.files), "lastScan": ROOM.last_scan_ms,

@@ -28,6 +28,8 @@
     seen: new Set(),
     unread: 0,
     lastOk: 0,
+    failSince: 0,                      // when polls began failing (0 while they work)
+    boot: '', version: '', newVersion: '', resyncAt: 0,   // the server's run and version (see tick)
     sending: false,
     first: true,
   };
@@ -568,16 +570,41 @@
   }
 
   // ---------------------------------------------------------------- polling
+  // One poll at a time; one that gets no answer in 15 s (a paused or wedged server, a sleeping Mac's
+  // network) is given up on and counts as a failure, so the room says it has lost touch.
+  const POLL_LIMIT = 15000, LOST_AFTER = 10000;
+  let polling = false, again = false;
   async function tick() {
+    if (polling) { again = true; return; }   // asked for while one is under way (a send): poll again after it
+    polling = true;
+    const ac = window.AbortController ? new AbortController() : null;
+    const limit = ac ? setTimeout(() => ac.abort(), POLL_LIMIT) : 0;
+    const t0 = Date.now();
     try {
-      const r = await fetch('/api/poll?since=' + S.rev, { cache: 'no-store' });
+      const r = await fetch('/api/poll?since=' + S.rev, { cache: 'no-store', signal: ac ? ac.signal : undefined });
       if (!r.ok) throw new Error('HTTP ' + r.status);
       const j = await r.json();
+      // An upgraded server serves a new page: load it once nothing would be lost (see reloadWhenIdle).
+      if (j.version && S.version && j.version !== S.version) S.newVersion = j.version;
+      if (S.newVersion && reloadWhenIdle()) return;
+      // A restarted server numbers its changes, and some message ids, from scratch: start over from 0
+      // (a server too old to say its run shows it by going backwards). Only what came after the last
+      // good poll counts as new.
+      const boot = j.boot || '';
+      if ((S.lastOk && boot !== S.boot) || j.rev < S.rev) {
+        S.boot = boot; S.rev = 0; S.resyncAt = S.lastOk || Date.now();
+        S.events.clear(); S.seen.clear();
+        again = true;
+        return;
+      }
+      S.boot = boot;
+      if (j.version && !S.version) S.version = j.version;
+      const resyncAt = S.resyncAt; S.resyncAt = 0;
       let fresh = 0;
       for (const ev of j.events) {
         if (!S.seen.has(ev.id)) {
           S.seen.add(ev.id);
-          if (S.rev) fresh++;
+          if (S.rev || (resyncAt && ev.ts > resyncAt)) fresh++;
         }
         S.events.set(ev.id, ev);
         if (ev.kind === 'taylor' && ev.from && !ev.from.sid && ev.from.label) ownerSeen = ev.from.label;
@@ -591,30 +618,49 @@
       if (sessChanged) assignColors(S.sessions);
       const changed = j.events.length || S.rev === 0 || sessChanged;
       S.rev = j.rev;
-      S.lastOk = Date.now();
+      S.lastOk = Date.now(); S.failSince = 0;
       if (changed) render();
       if (sessChanged || !S.sessDrawn) { renderSessions(); S.sessDrawn = true; }   // also draws the empty list once
       if (needsChanged) renderNeeds();
       if (fresh && document.hidden) S.unread += fresh;
       setTitle();
     } catch (e) {
-      $('st3').textContent = 'Lost the server: ' + (e.message || e);
+      if (!S.failSince) S.failSince = t0;   // from when the poll began: a timeout has waited already
+      status();
       return;
+    } finally {
+      clearTimeout(limit);
+      polling = false;
+      if (again) { again = false; setTimeout(tick, 0); }
     }
     status();
   }
+  // Reload for a new version only when nothing would be lost: an empty composer, no dialog or menu open,
+  // not in the middle of a search. Otherwise as soon as that is true (the next poll, or typing ends).
+  function reloadWhenIdle() {
+    if (!S.newVersion || textEl.value.trim() || $('modal').style.display === 'flex' || document.querySelector('.menu .mi.open')
+        || document.activeElement === $('findq')) return false;
+    location.reload();
+    return true;
+  }
+  const lost = () => S.failSince && Date.now() - S.failSince >= LOST_AFTER;
 
   function status() {
     const n = [...S.events.values()].filter(e => e.kind !== 'reply' && !(e.kind === 'post' && (e.type === 'join' || e.type === 'leave'))).length;
     const open = [...S.events.values()].filter(e => e.kind === 'post' && e.type === 'help' && !e.answers && Date.now() - e.ts < 86400000).length;
     const busy = S.sessions.filter(s => s.status === 'busy').length;
     $('st1').textContent = `${S.sessions.length} sessions on the line (${busy} busy) · ${n} messages in the last ${S.stats.lookbackDays || 3} days`;
-    const w = (S.needs || []).length;
-    $('st2').textContent = w ? `⚠ ${w} session${w === 1 ? '' : 's'} waiting on you` : open ? `🆘 ${open} unanswered help request${open === 1 ? '' : 's'}` : `watching ${S.stats.files || 0} transcripts`;
+    const w = (S.needs || []).length, away = lost();
+    $('st2').textContent = w ? (away ? `${w} session${w === 1 ? ' was' : 's were'} waiting on you then` : `⚠ ${w} session${w === 1 ? '' : 's'} waiting on you`)
+      : open ? `🆘 ${open} unanswered help request${open === 1 ? '' : 's'}` : `watching ${S.stats.files || 0} transcripts`;
     const rl = S.relay;
     const relayTxt = !rl || !rl.on ? '' : rl.live ? ' · relay on' : ' · relay starting';
     $('st3').title = rl && rl.on ? (rl.live ? 'Your messages go through the Party Line relay session, so agents can SendMessage back to you.' : 'The relay is not running yet; messages go straight to inboxes and can only be answered in-session.') : '';
-    if (S.stats.error) $('st3').textContent = 'Scan error: ' + S.stats.error;
+    if (S.failSince) {   // the server is away: say so (and since when), not how long ago it last scanned
+      const at = S.lastOk ? new Date(S.lastOk).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '';
+      $('st3').textContent = away ? `Lost touch with Party Line${at ? ' at ' + at : ''}. Retrying…` : 'Party Line isn’t answering. Retrying…';
+      $('st3').title = '';
+    } else if (S.stats.error) $('st3').textContent = 'Scan error: ' + S.stats.error;
     else if (S.stats.lastScan) $('st3').textContent = 'scanned ' + Math.max(0, Math.round((Date.now() - S.stats.lastScan) / 1000)) + 's ago' + relayTxt;
   }
 
@@ -633,7 +679,7 @@
     $('modal').style.display = 'flex';
     $('mok').focus();
   }
-  $('mok').addEventListener('click', () => { $('modal').style.display = 'none'; textEl.focus(); });
+  $('mok').addEventListener('click', () => { $('modal').style.display = 'none'; textEl.focus(); reloadWhenIdle(); });
   $('modal').addEventListener('keydown', e => {
     // Enter on a link or another button in the dialog (About's office link, the digest's day arrows) does that thing.
     if (e.key === 'Enter' && e.target !== $('mok') && e.target.closest && e.target.closest('a,button')) return;
@@ -691,6 +737,7 @@
   });
 
   textEl.addEventListener('input', updateTo);
+  textEl.addEventListener('input', () => { if (S.newVersion && !textEl.value.trim()) reloadWhenIdle(); });
   textEl.addEventListener('keydown', e => {
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
   });
