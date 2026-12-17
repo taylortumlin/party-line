@@ -2341,7 +2341,7 @@
   // together. In the Mac app the window first rolls up around the office, and folds when the shell says
   // it has finished (office.live(false)), or after a moment if the shell is too old to say.
   let rollT = 0;
-  function rollUp() { clearTimeout(rollT); document.body.classList.toggle('rolled', document.body.classList.contains('mini')); }
+  function rollUp() { clearTimeout(rollT); document.body.classList.toggle('rolled', document.body.classList.contains('mini')); drawSoon(); }
   function setMini(on) {
     document.body.classList.toggle('mini', on);
     clearTimeout(rollT);
@@ -2353,6 +2353,7 @@
     renderStatus();
     renderTicker(true);
     reportSize();
+    drawSoon();   // unfolded: the room is back on screen (folded, the frame loop stops by itself)
   }
   $('bMini').addEventListener('click', () => setMini(!document.body.classList.contains('mini')));
   $('bHide').addEventListener('click', () => native({ type: 'hide' }));
@@ -2458,7 +2459,7 @@
     set(o) {
       Object.assign(FORCE, o);
       if ('hr' in o || 'weather' in o) bgKey = '';
-      syncSessions(S.sessions); catThink(); gap = 0;
+      syncSessions(S.sessions); catThink(); drawSoon();
     },
     peek() { return [...workers.values()].map(w => ({ n: w.label.slice(0, 10), x: Math.round(w.x), y: Math.round(w.y), slot: w.slot, couch: w.couch, coat: w.coat, pose: poseOf(w), q: w.queue.length })).concat([{ cat: CAT.key, x: Math.round(CAT.x), y: Math.round(CAT.y), mode: CAT.mode }]); },
     forget(i = 0) { const w = [...workers.values()][i]; if (w) { workers.delete(w.sid); delete seats[w.sid]; } },   // it walks back in at the next poll
@@ -2473,21 +2474,30 @@
       else if (kind === 'ring') w.ringUntil = now() + 6000;
       else if (kind === 'door') S.doorUntil = now() + 4000;
       else fx(kind, o);
-      gap = 0;
+      drawSoon();
     },
     // Test hook: mean milliseconds one draw() takes over n frames.
     bench(n = 300) { const t0 = performance.now(); for (let i = 0; i < n; i++) draw(performance.now() + i * 80); return (performance.now() - t0) / n; },
     // The shell is resizing the window (a drag, or easing to a size): html.live while it lasts. At the
     // end a pending roll-up to the title bar finishes.
-    live(on) { root.classList.toggle('live', !!on); if (!on) { rollUp(); fitScale(); } },
-    // The window is hidden or covered (document.hidden can't tell for a panel that floats on top):
-    // the frame loop stops until it shows again. Polling goes on, for the menu bar's count.
+    live(on) { root.classList.toggle('live', !!on); if (!on) { rollUp(); fitScale(); } else drawSoon(); },
+    // The window is hidden or covered: the frame loop stops until it shows again. The shell says so at
+    // once; WebKit's own document.hidden follows about a second later and holds back animation frames
+    // too, so either one stops it. Polling goes on, for the menu bar's count.
     setVisible(on) {
       on = !!on;
       if (on === shown) return;
       shown = on;
-      cancelAnimationFrame(raf);   // a frame asked for before hiding would start a second loop
-      if (on) { last = 0; raf = requestAnimationFrame(loop); }
+      if (on) last = 0;
+      drawSoon();   // shown: draws now and the loop goes on; hidden: drops the frame asked for, and it stops
+    },
+    // The shell has faded the window (the mouse is away from it): the room keeps its quiet rate, 4 frames
+    // a second, unless something moves or an effect plays. Back at full strength, the usual rates return.
+    dim(on) {
+      on = !!on;
+      if (on === dimmed) return;
+      dimmed = on;
+      if (!on) drawSoon();
     },
     // Acts out a short made-up scene with the real workers. Local only: nothing is sent to anyone.
     demo() {
@@ -2540,19 +2550,27 @@
     setTimeout(tick, !S.ok ? 5000 : document.hidden ? 6000 : 2000);
   }
   // Frame rate follows the room: 12 fps while anything moves or an effect plays, 8 while sessions are working,
-  // 4 when the room is quiet, 2 in reduced motion (the picture is static; this just catches state changes).
-  let last = 0, gap = 80, shown = true, raf = 0;
+  // 4 when the room is quiet or the window is faded (office.dim), 2 in reduced motion (the picture is static;
+  // this just catches state changes).
+  let last = 0, gap = 80, shown = true, raf = 0, frameTimer = 0, dimmed = false;
   function frameGap() {
     if (REDUCED) return 500;
     const n = now();
     if (FX.length || CAT.queue.length || CAT.hop || S.doorUntil > n || S.rackFlash > n || S.opUntil > n) return 80;
     for (const w of workers.values()) if (w.path.length || w.task || w.queue.length || w.flashUntil > n || w.ringUntil > n) return 80;
+    if (dimmed) return 250;
     for (const w of workers.values()) if (w.status === 'busy' || w.status === 'shell' || isWaiting(w)) return 125;
     return S.needs.length || weatherAt(clockDate()) !== 'clear' ? 125 : 250;
   }
-  function loop(ts) {
-    raf = requestAnimationFrame(loop);
-    if (ts - last < gap) return;
+  // One frame, then a timer for the gap and a single animation frame at its end. (Asking for an
+  // animation frame at every screen refresh, 60 or 120 a second, to draw 4 to 12 of them kept the
+  // app, WebKit and the GPU process awake for the frames it skipped.) The animation frame keeps the
+  // drawing in step with the screen, and WebKit holds it back while the page is hidden.
+  function drawFrame(ts) {
+    raf = 0;
+    if (!shown || document.body.classList.contains('rolled')) return;   // folded to the title bar: the room isn't on screen
+    const live = root.classList.contains('live');   // the shell is resizing the window: follow it at the screen's rate, as before
+    if (live && ts - last < gap) { raf = requestAnimationFrame(drawFrame); return; }
     const dt = Math.min(0.25, (ts - last) / 1000);
     last = ts;
     update(dt);
@@ -2560,6 +2578,14 @@
     draw(ts);
     syncOverlay();
     gap = frameGap();
+    if (live) raf = requestAnimationFrame(drawFrame);
+    else frameTimer = setTimeout(() => { frameTimer = 0; raf = requestAnimationFrame(drawFrame); }, gap);
+  }
+  // Draw at the next animation frame rather than at the end of the current gap: at the start, when the
+  // window shows or unfolds, and when something starts moving (an effect, a test hook).
+  function drawSoon() {
+    clearTimeout(frameTimer); cancelAnimationFrame(raf); frameTimer = raf = 0;
+    if (shown) raf = requestAnimationFrame(drawFrame);
   }
 
   fitScale();
@@ -2567,5 +2593,5 @@
   renderStatus();
   loadConfig();
   tick();
-  raf = requestAnimationFrame(loop);
+  drawSoon();
 })();
