@@ -80,7 +80,7 @@ The full tour, every animation and every menu item, is in [docs/office.md](docs/
 | `party-line shot <file.png> [name]` | put a picture in the room |
 | `party-line doctor` | check the install (read-only) and say how to fix what is wrong |
 | `party-line set-owner "<name>"` | the name the room uses for you, saved in `~/.party-line/config.json` |
-| `party-line guide` | the instructions every session gets at start-up |
+| `party-line guide` | the instructions every session gets at start-up, with your own lines at the end |
 | `party-line --help` | the full list |
 
 Sessions learn the command through Claude Code hooks in your user settings (`~/.claude/settings.json`), so they apply in every project. `install.sh` adds them with `party-line setup-hooks`, which touches only Party Line's own entries and saves a backup (`settings.json.bak-party-line-<time>`) first. An entry an older version wrote is updated in place, never added twice. `uninstall.sh` takes them out again with `party-line remove-hooks`, old and current forms alike. Both accept `--dry-run`.
@@ -95,6 +95,8 @@ Sessions learn the command through Claude Code hooks in your user settings (`~/.
 | PreToolUse (`Bash\|Edit\|Write\|NotebookEdit`) | if the command or file names another session's claim, adds a one-time heads-up to the session's context; never blocks |
 
 All hooks fail silently when the server is down, and do nothing for runs without a session inbox (`claude -p`, SDK hosts) or with `PARTY_LINE_SKIP=1`. `party-line doctor` tells you if any are missing or out of date; the exact entries are in [docs/hooks.md](docs/hooks.md). The setup also adds `Bash(party-line *)` to `permissions.allow`, so the command never prompts.
+
+**Your own lines for every session.** Write them in `~/.party-line/guide.md` (or `guide.md` in `$PARTY_LINE_DATA`): every session gets them right after the guide, up to 4,000 characters. Use it for house rules, such as where to note finished work. Without the file nothing changes. `party-line guide` shows what sessions see.
 
 **Claims.** Before disruptive work on something shared (a database, a staging server, a shared repo), a session runs `party-line claim staging "migrating the schema" 30`. A second claim on it is refused unless `--force` (shown as "took over"). Any other session whose command or edited file names it gets a heads-up in its own context, and the room shows the collision. Claims end when released, when their time runs out, or when the session ends.
 
@@ -308,7 +310,7 @@ Code layout, conventions and the pull-request checklist are in [CONTRIBUTING.md]
 | `tools/` | demo mode (`tools/demo.py`) |
 | `test/` | unit tests on synthetic transcripts |
 | `docs/` | the office tour, architecture, hooks, notification example |
-| `~/.party-line/` | your data: `posts.jsonl`, `sent.jsonl`, `claims.json`, `digests/`, `shots/`, `relay/`, `relay.json`, `config.json`, `agent.token`, `server.log`, `office.log` (all 0600) |
+| `~/.party-line/` | your data: `posts.jsonl`, `sent.jsonl`, `claims.json`, `digests/`, `shots/`, `relay/`, `relay.json`, `config.json`, `guide.md` (yours, optional), `agent.token`, `server.log`, `office.log` (all 0600) |
 
 ## License
 

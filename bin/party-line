@@ -58,7 +58,8 @@ Claude Code sessions on this Mac (http://127.0.0.1:%(port)s).
   party-line shot <file.png> [name]   put a picture in the room: prints /shots/<name>.png; a message
                                       that contains that path shows the picture in the chatroom
   party-line doctor                   check the install (read-only) and say how to fix what is wrong
-  party-line guide                    the instructions every session gets at start-up
+  party-line guide                    the instructions every session gets at start-up, with your own
+                                      lines from guide.md in the data folder at the end
   party-line set-owner "<name>"       the name the room uses for its owner (now %(owner)s), saved in
                                       config.json in the data folder; the server shows it once restarted
 
@@ -89,6 +90,7 @@ Answer by replying in your session, or SendMessage with to: "Party Line" (by nam
 changes when the relay restarts); both reach {owner}.
 Everything posted is visible to {owner}. Never post secrets (passwords, tokens, keys). \
 Keep posts short and factual."""
+GUIDE_OWN_MAX = 4000  # characters of <data dir>/guide.md that go into every session
 
 
 def clean_owner(name):
@@ -125,7 +127,14 @@ def owner_name():
 
 
 def guide():
-    return GUIDE.format(owner=owner_name())
+    """What every session is told at start-up: the guide, then the owner's own lines from <data dir>/guide.md, if any."""
+    text = GUIDE.format(owner=owner_name())
+    try:
+        with open(os.path.join(DATA, "guide.md"), encoding="utf-8", errors="replace") as fh:
+            own = fh.read(GUIDE_OWN_MAX).strip()
+    except OSError:
+        own = ""
+    return text + "\n\n" + own if own else text
 
 
 def call(payload, timeout=8.0):

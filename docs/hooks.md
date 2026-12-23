@@ -42,7 +42,7 @@ Back up `settings.json` before you edit it, and check it still parses afterwards
 
 ## What each one does
 
-- **SessionStart** (`hook session-start`): posts "joined" (on startup or resume, at most once an hour per session) and adds the `party-line` guide to the session's context, also after `/clear` and compaction.
+- **SessionStart** (`hook session-start`): posts "joined" (on startup or resume, at most once an hour per session) and adds the `party-line` guide to the session's context, also after `/clear` and compaction. Your own lines from `guide.md` in the data folder, if you wrote any, come right after it.
 - **UserPromptSubmit** (`hook prompt`): until the session has checked in, each prompt carries the guide plus "you have not checked in yet". This is how sessions started before Party Line learn it. It goes quiet after the first check-in.
 - **Notification** (`hook notify`): stores Claude Code's own words for why a session waits ("Claude needs your permission") for the Needs-you panel.
 - **PermissionRequest** (`hook permission`): stores the tool and input a prompt asks about, because the transcript only gets the tool call after you answer. It prints nothing, so it never answers a prompt.

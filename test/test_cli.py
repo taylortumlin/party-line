@@ -500,6 +500,42 @@ class SetOwnerTest(unittest.TestCase):
         self.assertIn("Sam and every Claude Code session", r.stdout)
 
 
+class OwnGuideLinesTest(unittest.TestCase):
+    """guide.md in the data folder: the owner's own lines for every session, right after the guide."""
+
+    def setUp(self):
+        self.root = temp_dir(self, "party-line-guide-")
+        self.data = os.path.join(self.root, "data")
+        os.makedirs(self.data)
+        self.plain = run_cli(["guide"], self.root, PARTY_LINE_OWNER="Robin").stdout
+
+    def guide(self, text):
+        with open(os.path.join(self.data, "guide.md"), "w", encoding="utf-8") as fh:
+            fh.write(text)
+        r = run_cli(["guide"], self.root, PARTY_LINE_OWNER="Robin")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stdout
+
+    def test_own_lines_come_last(self):
+        out = self.guide("\nNote finished work with `todo done {id}`. \u00fc\n\n")
+        self.assertEqual(out, self.plain.rstrip("\n") + "\n\nNote finished work with `todo done {id}`. \u00fc\n")
+
+    def test_nothing_changes_without_them(self):
+        self.assertIn("Robin and every Claude Code session", self.plain)
+        self.assertEqual(self.guide("  \n"), self.plain)
+        os.remove(os.path.join(self.data, "guide.md"))
+        os.mkdir(os.path.join(self.data, "guide.md"))
+        self.assertEqual(run_cli(["guide"], self.root, PARTY_LINE_OWNER="Robin").stdout, self.plain)
+
+    def test_long_ones_are_cut(self):
+        self.assertEqual(self.guide("x" * 9000).count("x"), self.plain.count("x") + 4000)
+
+    def test_the_start_hook_carries_them(self):
+        self.guide("House rule 7.")
+        with mock.patch.object(cli, "DATA", self.data):
+            self.assertTrue(cli.guide().endswith("\n\nHouse rule 7."))
+
+
 def install_function(name):
     """One shell function from install.sh, as text."""
     with open(INSTALL) as fh:
