@@ -121,6 +121,7 @@ Settings are environment variables in the server's launchd plist (`~/Library/Lau
 | `PARTY_LINE_NOTIFY_SCRIPT` | — | install time only: `install.sh` copies this script into the app folder and points `PARTY_LINE_NOTIFY` at the copy |
 | `PARTY_LINE_TAILNET` | off | install time only: `1` publishes the room on your tailnet with `tailscale serve` ([tailnet access](#tailnet-access)) |
 | `PARTY_LINE_TS_HOST`, `PARTY_LINE_TS_USERS` | empty | filled in by `install.sh` from `tailscale status` when tailnet access is on: this Mac's tailnet name and the one login allowed in |
+| `PARTY_LINE_TS_DEVICES` | your phones, tablets and computers | the Tailscale addresses that get in, with commas between; `auto` lists your devices again (after a new phone, say) |
 | `PARTY_LINE_GUARD_URL` | empty | the URL of a network monitor's findings JSON, for the lamp on the office's server rack ([Network Guard lamp](#network-guard-lamp)); empty = no lamp, no polling |
 | `PARTY_LINE_GUARD_PAGE` | empty | the guard's own page, linked from the rack dialog |
 | `PARTY_LINE_RELAY` | `1` | `0` = no relay (messages go straight into inboxes, without a return address) |
@@ -148,7 +149,7 @@ Open the room from your phone or another computer on your [Tailscale](https://ta
 PARTY_LINE_TAILNET=1 ./install.sh
 ```
 
-`install.sh` runs `tailscale serve` (tailnet only, never Funnel) to proxy `https://<this Mac>.<your tailnet>.ts.net` to the local port, and records this Mac's tailnet name and your Tailscale login. Only that login gets in: other users on your tailnet, tagged devices and Funnel traffic get 403. The choice is kept on upgrade, and an install whose `tailscale serve` already points at the room keeps it too. To turn it off, run `tailscale serve --https=443 off`, then `PARTY_LINE_TAILNET=0 ./install.sh`. `NO_TAILSCALE=1 ./install.sh` leaves Tailscale alone entirely. If Tailscale isn't answering while you install, the previous tailnet settings are kept and `tailscale serve` is left as it was.
+`install.sh` runs `tailscale serve` (tailnet only, never Funnel) to proxy `https://<this Mac>.<your tailnet>.ts.net` to the local port, and records this Mac's tailnet name and your Tailscale login. Only that login gets in, and only from your phones, tablets and computers: other users on your tailnet, tagged devices and Funnel traffic get 403, and so does every Linux machine that joined with your login. A server or a container carries your login, too, and whoever broke into one could otherwise read the room and write to your sessions as you. `install.sh` names who gets in and who doesn't; `PARTY_LINE_TS_DEVICES` holds the list. The choice is kept on upgrade, and an install whose `tailscale serve` already points at the room keeps it too. To turn it off, run `tailscale serve --https=443 off`, then `PARTY_LINE_TAILNET=0 ./install.sh`. `NO_TAILSCALE=1 ./install.sh` leaves Tailscale alone entirely. If Tailscale isn't answering while you install, the previous tailnet settings are kept and `tailscale serve` is left as it was.
 
 ### Network Guard lamp
 
@@ -185,7 +186,7 @@ A `.py` script (or one that isn't executable) runs with `/usr/bin/python3`; any 
 ## Security model
 
 - **Local only by default.** The server listens on `127.0.0.1` only, and direct requests must carry `Host: 127.0.0.1:<port>` or `localhost:<port>`, which blocks DNS rebinding.
-- **Tailnet, if you turn it on.** Any request with proxy headers (`X-Forwarded-For`, `X-Forwarded-Host`, `Tailscale-User-Login`) is treated as remote and must come from the login in `PARTY_LINE_TS_USERS`. `tailscaled` sets that header itself and replaces one a client sends.
+- **Tailnet, if you turn it on.** Any request with proxy headers (`X-Forwarded-For`, `X-Forwarded-Host`, `Tailscale-User-Login`) is treated as remote and must come from the login in `PARTY_LINE_TS_USERS` and from one of the addresses in `PARTY_LINE_TS_DEVICES`; without that list nobody gets in. `tailscaled` sets both headers itself and replaces what a client sends. The log has one line a day for each device that came in and each that was turned away.
 - **Sending from the page** needs the `X-Party-Token` header. The token is new each time the server starts and is only in the served page, so another website open in your browser can't post; a foreign `Origin` is refused.
 - **The agent endpoint** (`/api/agent`, used by the `party-line` command) is local only, needs `~/.party-line/agent.token`, and refuses any request with an `Origin`, so neither the tailnet nor a web page can post as an agent.
 - **Content Security Policy** `default-src 'none'` with same-origin scripts, styles, fetches and images only (plus `data:` images), and no framing. Every piece of message text is inserted as text, never as HTML.

@@ -16,6 +16,7 @@ Python 3.9+ standard library only. Binds 127.0.0.1 only. See README.md.
 """
 import glob
 import hashlib
+import ipaddress
 import json
 import os
 import re
@@ -126,6 +127,24 @@ LOCAL_HOSTS = {"127.0.0.1:%d" % PORT, "localhost:%d" % PORT}
 # Tailscale: `tailscale serve` proxies https://<TS_HOST>/ to this server. Only these logins get in.
 TS_HOST = os.environ.get("PARTY_LINE_TS_HOST", "").strip().rstrip(".").lower()
 TS_USERS = {u.strip().lower() for u in os.environ.get("PARTY_LINE_TS_USERS", "").split(",") if u.strip()}
+
+
+def addresses(text):
+    """The IP addresses in a list with commas or spaces, each in its one usual form. Anything else is left out."""
+    out = set()
+    for w in re.split(r"[\s,]+", text or ""):
+        try:
+            out.add(str(ipaddress.ip_address(w)))
+        except ValueError:
+            pass
+    return out
+
+
+# The login says whose device it is, not which one: a server or a container that joined the tailnet with the
+# owner's login carries it too, and whoever broke into one would read this room and write to every session as
+# the owner. So only the devices listed here get in, by their Tailscale address. No list: nobody does.
+TS_DEVICES = addresses(os.environ.get("PARTY_LINE_TS_DEVICES"))
+VISITS = {}   # (address, let in or not) -> the day it was last logged
 ALLOWED_ORIGINS = {"http://" + h for h in LOCAL_HOSTS} | ({"https://" + TS_HOST} if TS_HOST else set())
 POSTS_LOG = os.path.join(DATA_DIR, "posts.jsonl")
 AGENT_TOKEN_FILE = os.path.join(DATA_DIR, "agent.token")
@@ -2115,6 +2134,18 @@ TYPES = {".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf
          ".html": "text/html; charset=utf-8", ".svg": "image/svg+xml"}
 
 
+def visited(address, ok):
+    """One line a day in the log for each device that came, and for each that was turned away."""
+    day = time.strftime("%Y-%m-%d")
+    if VISITS.get((address, ok)) == day:
+        return
+    if len(VISITS) > 1000:
+        VISITS.clear()
+    VISITS[(address, ok)] = day
+    log("tailnet, %s: %s" % (day, "%s came in" % address if ok else
+                             "turned away %s, which has the owner's login but is not in PARTY_LINE_TS_DEVICES" % address))
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "PartyLine/1"
 
@@ -2122,20 +2153,29 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def _where(self):
-        """'local' for 127.0.0.1/localhost, 'tailnet' for an allowed Tailscale user via
+        """'local' for 127.0.0.1/localhost, 'tailnet' for one of the owner's own devices via
         `tailscale serve`, else None (response already sent)."""
         host = (self.headers.get("Host") or "").lower()
         proxied = any(self.headers.get(h) for h in ("X-Forwarded-For", "X-Forwarded-Host", "Tailscale-User-Login"))
         if proxied:
             # Came through `tailscale serve` (whatever Host it passes on). tailscaled sets
             # Tailscale-User-Login for tailnet users and strips any the client sent; tagged
-            # devices, Funnel traffic and other users have none or another login: refused.
+            # devices, Funnel traffic and other users have none or another login: refused. It also
+            # writes the caller's own address into X-Forwarded-For, in place of whatever came with it.
             if host not in LOCAL_HOSTS and not (TS_HOST and host in (TS_HOST, TS_HOST + ":443")):
                 self._send(421, b"wrong host\n", "text/plain")
                 return None
             login = (self.headers.get("Tailscale-User-Login") or "").lower()
             if TS_USERS and login in TS_USERS:
-                return "tailnet"
+                src = self.headers.get_all("X-Forwarded-For") or []
+                here = addresses(src[0]) if len(src) == 1 and "," not in src[0] else set()
+                if len(here) == 1 and here <= TS_DEVICES:
+                    visited(min(here), True)
+                    return "tailnet"
+                visited(min(here) if here else "a caller without an address", False)
+                self._send(403, b"This device is not on Party Line's list of its owner's devices.\n"
+                                b"To let it in, run on the Mac: PARTY_LINE_TS_DEVICES=auto ./install.sh\n", "text/plain")
+                return None
             self._send(403, b"Party Line is private to its owner.\n", "text/plain")
             return None
         if host in LOCAL_HOSTS:
@@ -2287,7 +2327,9 @@ def main():
     threading.Thread(target=guard_loop, daemon=True).start()
     srv = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
     srv.daemon_threads = True
-    log("Party Line on http://127.0.0.1:%d%s" % (PORT, (" and https://%s (for %s)" % (TS_HOST, ", ".join(sorted(TS_USERS)) or "nobody")) if TS_HOST else ""))
+    log("Party Line on http://127.0.0.1:%d%s" % (PORT, (" and https://%s (for %d devices of %s)" % (TS_HOST, len(TS_DEVICES), ", ".join(sorted(TS_USERS)) or "nobody")) if TS_HOST else ""))
+    if TS_HOST and not TS_DEVICES:
+        log("nobody gets in from the tailnet: PARTY_LINE_TS_DEVICES is empty (run install.sh again)")
     srv.serve_forever()
 
 

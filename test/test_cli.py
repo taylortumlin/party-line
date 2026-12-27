@@ -656,10 +656,35 @@ class InstallScriptTest(unittest.TestCase):
         subprocess.run([sys.executable, "-c", code], check=True, timeout=60, env=clean_env(
             HOME=self.home, PL_OLD=json.dumps(old), PL_PLIST=plist, PL_LABEL="com.test.party-line",
             PL_PY=sys.executable, PL_APP=os.path.join(self.home, "app"), PL_DATA=self.data,
-            PL_SET_PORT="8797", PL_SET_TS_HOST="", PL_SET_TS_USERS="", PL_SET_NOTIFY="", PL_SET_DIGEST_AT="21:00",
+            PL_SET_PORT="8797", PL_SET_TS_HOST="", PL_SET_TS_USERS="", PL_SET_TS_DEVICES="100.64.0.1", PL_SET_NOTIFY="", PL_SET_DIGEST_AT="21:00",
             PL_KEEP_OWNER=keep, **env))
         with open(plist, "rb") as fh:
             return plistlib.load(fh)["EnvironmentVariables"]
+
+    def test_plist_carries_the_devices(self):
+        self.assertEqual(self.plist_env({"PARTY_LINE_TS_DEVICES": "100.64.0.8"})["PARTY_LINE_TS_DEVICES"], "100.64.0.1")
+
+    def own_devices(self, text):
+        r = subprocess.run([sys.executable, os.path.join(os.path.dirname(INSTALL), "bin", "party-line"), "own-devices"],
+                           input=text, capture_output=True, text=True, timeout=60, env=clean_env(HOME=self.home, PARTY_LINE_DATA=self.data))
+        return r.returncode, r.stdout.split("\n"), r.stderr
+
+    def test_own_devices_are_the_ones_somebody_holds(self):
+        def dev(name, system, n, user=7, **more):
+            return dict({"HostName": name, "DNSName": name.lower() + ".tail1.ts.net.", "OS": system, "UserID": user,
+                         "TailscaleIPs": ["100.64.0.%d" % n, "fd7a::%d" % n]}, **more)
+        peers = [dev("Phone", "iOS", 2), dev("Tablet", "android", 3), dev("PC", "windows", 4), dev("web", "linux", 5), dev("db", "linux", 6),
+                 dev("Tagged", "macOS", 7, Tags=["tag:x"]), dev("Sams-Phone", "iOS", 8, user=9), dev("Odd", None, 10), dev("a\nb", "linux", 11, DNSName="")]
+        code, out, _ = self.own_devices(json.dumps({"Self": dev("Mac", "macOS", 1), "Peer": {str(i): p for i, p in enumerate(peers)}}))
+        self.assertEqual(code, 0)
+        self.assertEqual(out[0], "100.64.0.1,fd7a::1,100.64.0.4,fd7a::4,100.64.0.2,fd7a::2,100.64.0.3,fd7a::3")
+        self.assertEqual(out[1], "mac, pc, phone, tablet")
+        self.assertEqual(out[2], "a?b, db, odd, web")
+        self.assertEqual(self.own_devices(json.dumps({"Self": dev("Mac", "macOS", 1), "Peer": None}))[1][:3], ["100.64.0.1,fd7a::1", "mac", ""])
+        for bad in ("", "[]", "{}", "not running", '{"Self": 1}'):
+            code, out, err = self.own_devices(bad)
+            self.assertEqual((code, out), (1, [""]), bad)
+            self.assertIn("tailscale status", err)
 
     def test_plist_no_longer_carries_the_owner(self):
         env = self.plist_env({"PARTY_LINE_OWNER": "Jordan", "PARTY_LINE_DAYS": "7"}, PARTY_LINE_OWNER="Sam",

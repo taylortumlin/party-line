@@ -766,6 +766,92 @@ class ConfigTest(unittest.TestCase):
             srv.server_close()
 
 
+class TailnetTest(unittest.TestCase):
+    """Who gets in through `tailscale serve`: the owner's login AND one of the owner's own devices."""
+    HOST, LOGIN, PHONE, PHONE6, SERVER = "mac.tail1.ts.net", "robin@example.com", "100.64.0.2", "fd7a:115c:a1e0::2", "100.64.0.9"
+
+    def setUp(self):
+        self.srv = server.ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+        self.said = []
+        for p in (mock.patch.object(server, "TS_HOST", self.HOST), mock.patch.object(server, "TS_USERS", {self.LOGIN}),
+                  mock.patch.object(server, "TS_DEVICES", server.addresses("%s, %s" % (self.PHONE, "FD7A:115C:A1E0:0:0:0:0:2"))),
+                  mock.patch.object(server, "VISITS", {}), mock.patch.object(server, "log", lambda *a: self.said.append(" ".join(map(str, a))))):
+            p.start()
+            self.addCleanup(p.stop)
+        self.addCleanup(self.srv.server_close)
+        self.addCleanup(self.srv.shutdown)
+
+    def ask(self, path="/api/config", method="GET", src=PHONE, login=LOGIN, host=HOST, body=None, **more):
+        c = HTTPConnection("127.0.0.1", self.srv.server_address[1], timeout=5)
+        c.putrequest(method, path, skip_host=True)
+        c.putheader("Host", host)
+        for x in ([] if src is None else [src] if isinstance(src, str) else src):
+            c.putheader("X-Forwarded-For", x)
+        if login:
+            c.putheader("Tailscale-User-Login", login)
+        for k, v in more.items():
+            c.putheader(k.replace("_", "-"), v)
+        if body is not None:
+            c.putheader("Content-Length", str(len(body)))
+        c.endheaders(body)
+        r = c.getresponse()
+        got = r.read()
+        c.close()
+        return r.status, got
+
+    def test_the_owners_phone_gets_in_by_either_address(self):
+        for src in (self.PHONE, self.PHONE6, " %s " % self.PHONE):
+            for path in ("/", "/api/config", "/api/poll"):
+                self.assertEqual(self.ask(path, src=src)[0], 200, (src, path))
+        self.assertEqual(self.ask(login=self.LOGIN.upper())[0], 200)
+
+    def test_a_server_with_the_owners_login_does_not(self):
+        for path in ("/", "/api/config", "/api/poll", "/api/search?q=x", "/api/digest", "/office.html", "/nothing"):
+            code, body = self.ask(path, src=self.SERVER)
+            self.assertEqual(code, 403, path)
+            self.assertNotIn(server.TOKEN.encode(), body)
+        body = json.dumps({"to": "all", "text": "do this"}).encode()
+        for path in ("/api/send", "/api/agent"):
+            self.assertEqual(self.ask(path, "POST", src=self.SERVER, body=body, X_Party_Token=server.TOKEN,
+                                      Origin="https://" + self.HOST, Content_Type="application/json")[0], 403, path)
+
+    def test_an_address_that_is_missing_doubled_or_made_up_does_not(self):
+        for src in (None, "", "x", [self.PHONE, self.SERVER], [self.SERVER, self.PHONE], [self.PHONE, self.PHONE],
+                    "%s, %s" % (self.PHONE, self.SERVER), "%s %s" % (self.PHONE, self.SERVER), self.PHONE + ":443",
+                    self.PHONE + "/32", "::ffff:" + self.PHONE, "100.64.0.20", "0100.64.0.2"):
+            self.assertEqual(self.ask(src=src)[0], 403, src)
+
+    def test_another_login_does_not_even_from_the_phone(self):
+        for login in ("", "sam@example.com", self.LOGIN + ",sam@example.com"):
+            code, body = self.ask(login=login)
+            self.assertEqual(code, 403, login)
+            self.assertIn(b"private to its owner", body)
+
+    def test_without_a_list_nobody_does(self):
+        with mock.patch.object(server, "TS_DEVICES", server.addresses(None)):
+            self.assertEqual(self.ask()[0], 403)
+        self.assertEqual(server.addresses(" , x,100.64.0.2/10;1.2.3"), set())
+
+    def test_this_mac_is_not_asked(self):
+        c = HTTPConnection("127.0.0.1", self.srv.server_address[1], timeout=5)
+        c.request("GET", "/api/config", headers={"Host": "127.0.0.1:%d" % server.PORT})
+        self.assertEqual(c.getresponse().status, 200)
+        c.close()
+        self.assertEqual(self.ask(host="evil.example")[0], 421)
+
+    def test_the_log_says_who_came_and_who_was_turned_away_once_a_day(self):
+        for _ in range(3):
+            self.ask()
+            self.ask(src=self.SERVER)
+        self.assertEqual(len(self.said), 2, self.said)
+        self.assertIn("%s came in" % self.PHONE, self.said[0])
+        self.assertIn("turned away %s" % self.SERVER, self.said[1])
+        with mock.patch.object(server.time, "strftime", lambda *a: "2030-01-01"):
+            self.ask(src=self.SERVER)
+        self.assertEqual(len(self.said), 3)
+
+
 class WrapperHistoryTest(unittest.TestCase):
     """Transcripts keep the wrapper text: older ones say "Message from Taylor" (the first owner),
     newer ones the configured owner's name. Both must still be recognised as the owner's messages."""

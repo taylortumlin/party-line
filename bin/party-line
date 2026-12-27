@@ -723,6 +723,27 @@ def doctor():
 
 
 # --------------------------------------------------------------------------- config.json
+def own_devices(rest):
+    """`tailscale status --json | party-line own-devices` (install.sh uses it): which of the devices with this
+    Mac's login somebody holds in their hands. Three lines: the addresses to let in, their names, and the names
+    left out. Phones, tablets and computers get in. Linux machines don't: they are servers and containers most
+    of the time, and one that was broken into would pass for the owner. Tagged devices never have the login."""
+    try:
+        j = json.load(sys.stdin)
+        me, owner = j["Self"], j["Self"]["UserID"]
+        mine = [me] + sorted((p for p in (j.get("Peer") or {}).values() if p.get("UserID") == owner and not p.get("Tags")),
+                             key=lambda p: str(p.get("HostName")).lower())
+    except (ValueError, KeyError, TypeError, AttributeError):
+        print("party-line: this is not what `tailscale status --json` prints", file=sys.stderr)
+        return 1
+    name = lambda p: re.sub(r"[^\w .()'\u2019-]", "?", str(p.get("DNSName") or "").split(".")[0] or str(p.get("HostName") or "?"))[:40]
+    held = [p for p in mine if str(p.get("OS") or "").lower() in ("ios", "ipados", "android", "macos", "windows")]
+    print(",".join(a for p in held for a in p.get("TailscaleIPs") or []))
+    print(", ".join(map(name, held)))
+    print(", ".join(name(p) for p in mine if p not in held))
+    return 0
+
+
 def set_owner(rest):
     """`party-line set-owner [--if-unset] <name>`: save the owner's name as "owner" in
     <data dir>/config.json, where the server, this command and the sessions' guide all read it.
@@ -785,7 +806,7 @@ def set_owner(rest):
     return 0
 
 
-OFFLINE_COMMANDS = ("guide", "setup-hooks", "remove-hooks", "set-owner", "shot")  # never use the port
+OFFLINE_COMMANDS = ("guide", "setup-hooks", "remove-hooks", "set-owner", "own-devices", "shot")  # never use the port
 
 
 def main(argv):
@@ -814,6 +835,8 @@ def main(argv):
         dry = "--dry-run" in rest
         paths = [a for a in rest if a != "--dry-run"]
         return edit_settings(paths[0] if paths else settings_path(), cmd == "setup-hooks", dry)
+    if cmd == "own-devices":
+        return own_devices(rest)
     if cmd == "set-owner":
         return set_owner(rest)
     if cmd == "shot":

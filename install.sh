@@ -114,6 +114,8 @@ fi
 # port. The server then admits only your own tailnet login. NO_TAILSCALE=1 leaves all of it alone.
 TS_HOST="$(setting PARTY_LINE_TS_HOST "")"
 TS_USERS="$(setting PARTY_LINE_TS_USERS "")"
+TS_DEVICES="$(setting PARTY_LINE_TS_DEVICES "")"  # the Tailscale addresses that get in; "auto" lists yours again
+TS_IN=""; TS_OUT=""
 SERVE=""
 if [[ -z "${NO_TAILSCALE:-}" ]]; then
   WANT=""; KEEP=""
@@ -142,13 +144,19 @@ u = j.get("User", {}).get(str(s.get("UserID")), {})
 print(s.get("DNSName", "").rstrip("."), u.get("LoginName", ""))' 2>/dev/null || true) || true
     if [[ -n "$H" && -n "$U" ]]; then
       TS_HOST="$H"; TS_USERS="$U"; SERVE=1
+      # The login alone would also let in every server and container that joined with it.
+      if [[ -z "$TS_DEVICES" || "$TS_DEVICES" == auto ]]; then
+        TS_DEVICES=""
+        { IFS= read -r TS_DEVICES; IFS= read -r TS_IN; IFS= read -r TS_OUT; } < <("$TS" status --json 2>/dev/null | "$PY" "$SRC/bin/party-line" own-devices) || true
+        if [[ -z "$TS_DEVICES" ]]; then warn "Tailscale did not list your devices, so nobody gets in from the tailnet yet. Run this again later."; fi
+      fi
     else
       warn "Tailscale did not report this Mac's name and login (is it logged in?); skipping the tailnet."
     fi
   elif [[ -n "$KEEP" ]]; then
     warn "Tailscale did not answer, so the tailnet settings from the last install are kept as they were."
   else
-    TS_HOST=""; TS_USERS=""
+    TS_HOST=""; TS_USERS=""; TS_DEVICES=""
   fi
 fi
 
@@ -201,7 +209,7 @@ fi
 
 # ---- the server's launchd agent (written with plistlib, so no value ever needs XML escaping)
 PL_OLD="$OLD_ENV" PL_PLIST="$PLIST" PL_LABEL="$LABEL" PL_PY="$PY" PL_APP="$APP" PL_DATA="$DATA" \
-PL_SET_PORT="$PORT" PL_SET_TS_HOST="$TS_HOST" PL_SET_TS_USERS="$TS_USERS" PL_SET_NOTIFY="$NOTIFY" \
+PL_SET_PORT="$PORT" PL_SET_TS_HOST="$TS_HOST" PL_SET_TS_USERS="$TS_USERS" PL_SET_TS_DEVICES="$TS_DEVICES" PL_SET_NOTIFY="$NOTIFY" \
 PL_SET_DIGEST_AT="$DIGEST_AT" PL_KEEP_OWNER="$OWNER_KEEP" "$PY" - <<'PYEOF'
 import json, os, plistlib
 e = os.environ
@@ -210,7 +218,7 @@ if not e.get("PL_KEEP_OWNER"):
     installer_only.add("PARTY_LINE_OWNER")  # saved in config.json instead (above)
 env = dict(json.loads(e["PL_OLD"]))  # kept from the installed plist
 env.update({k: v for k, v in e.items() if k.startswith("PARTY_LINE_")})  # the environment wins
-for k in ("PORT", "TS_HOST", "TS_USERS", "NOTIFY", "DIGEST_AT"):
+for k in ("PORT", "TS_HOST", "TS_USERS", "TS_DEVICES", "NOTIFY", "DIGEST_AT"):
     env["PARTY_LINE_" + k] = e["PL_SET_" + k]
 for k in installer_only:
     env.pop(k, None)
@@ -264,7 +272,9 @@ echo "Party Line is up: http://127.0.0.1:$PORT (version $VERSION)"
 if [[ -n "$SERVE" ]]; then
   # Tailnet only (serve, never funnel). Persists in tailscaled across restarts.
   if "$TS" serve --bg --https=443 "http://127.0.0.1:$PORT" >/dev/null; then
-    echo "On the tailnet: https://$TS_HOST (only $TS_USERS)"
+    echo "On the tailnet: https://$TS_HOST (only $TS_USERS, and only from: ${TS_IN:-${TS_DEVICES:-no device yet}})"
+    if [[ -n "$TS_OUT" ]]; then echo "Not let in, although they share your login: $TS_OUT"; fi
+    echo "A new phone? PARTY_LINE_TS_DEVICES=auto ./install.sh lists your devices again."
   else
     warn "tailscale serve failed; the room is still up on this Mac."
     SERVE=""
