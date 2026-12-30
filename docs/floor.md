@@ -23,6 +23,8 @@ http://127.0.0.1:8796/floor.html, or *Walk in* (**W**) in the flat office. The s
 
 Set `PARTY_LINE_RACKS` to a status page of [Uptime Kuma](https://github.com/louislam/uptime-kuma), or of anything that answers like one, and the room behind the grey door fills with racks: `PARTY_LINE_RACKS=http://<host>:3001/api/status-page/<name> ./install.sh`. Each group of the page is a rack, each service a slot, twelve to a rack and ten racks at most. Party Line reads the page once a minute and does nothing else with it.
 
+The status page is all the room knows. A green slot means that the page got an answer from that service, not that the app behind it does everything right.
+
 When something is down, its slot and the room turn red, and your round leads you there. Use the rack for the list, and *Send them…* asks somebody to have a look: to read first, and to tell you what they would do. The console in the middle says which systems the sessions have reserved.
 
 ## Your round
