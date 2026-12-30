@@ -527,8 +527,17 @@ class OwnGuideLinesTest(unittest.TestCase):
         os.mkdir(os.path.join(self.data, "guide.md"))
         self.assertEqual(run_cli(["guide"], self.root, PARTY_LINE_OWNER="Robin").stdout, self.plain)
 
-    def test_long_ones_are_cut(self):
-        self.assertEqual(self.guide("x" * 9000).count("x"), self.plain.count("x") + 4000)
+    def test_long_ones_are_cut_after_a_whole_line_and_say_so(self):
+        rules = ["- Rule %03d: %s" % (i, "z" * 88) for i in range(80)]  # 100 characters each, 101 with the newline
+        out = self.guide("\n".join(rules))
+        self.assertIn(rules[58] + "\n(", out)
+        self.assertNotIn("Rule 059", out)
+        self.assertIn("(%d more characters did not fit here. Read the end of %s.)"
+                      % (80 * 101 - 1 - (59 * 101 - 1), os.path.join(self.data, "guide.md")), out)
+
+    def test_exactly_full_is_not_cut(self):
+        self.assertEqual(self.guide("z" * 6000), self.plain.rstrip("\n") + "\n\n" + "z" * 6000 + "\n")
+        self.assertIn("(3000 more characters did not fit", self.guide("z" * 9000))
 
     def test_the_start_hook_carries_them(self):
         self.guide("House rule 7.")
@@ -571,6 +580,25 @@ class InstallScriptTest(unittest.TestCase):
                 self.assertEqual(r.stdout, "", repr(value))
             else:
                 self.assertEqual((r.returncode, r.stdout), (0, "%d\n" % port), repr(value))
+
+    def test_an_unknown_option_never_installs(self):
+        """Only the first lines run here; WENT ON stands for the install."""
+        script = "\n".join(["set -euo pipefail", 'SRC="$TEST_SRC"',
+                            install_lines("warn() {", "# ---- prerequisites"), "echo WENT ON"])
+        def run(*args):
+            return subprocess.run(["/bin/bash", "-c", script, "install.sh"] + list(args), capture_output=True, text=True,
+                                  env=dict(clean_env(), TEST_SRC=REPO), timeout=30)
+        self.assertEqual(run().stdout, "WENT ON\n")
+        for arg in ("--help", "-h"):
+            r = run(arg)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertTrue(r.stdout.startswith("Install (or update) Party Line"), r.stdout)
+            self.assertNotIn("WENT ON", r.stdout)
+            self.assertNotIn("set -euo", r.stdout)
+        for arg in ("--dry-run", "instal", ""):
+            r = run(arg)
+            self.assertEqual((r.returncode, r.stdout), (1, ""), arg)
+            self.assertIn("takes no options", r.stderr)
 
     def port_step(self, old_env=None, **env):
         """install.sh's port step, with an earlier install's plist settings: (exit code, last stdout line, stderr)."""

@@ -36,6 +36,9 @@ warn() { printf 'note: %s\n' "$*" >&2; }
 die() { printf 'Party Line was not installed: %s\n' "$*" >&2; exit 1; }
 # The old spelling still works: ./install.sh uninstall [--dry-run] [--purge]
 if [[ "${1:-}" == uninstall ]]; then shift; exec /bin/bash "$SRC/uninstall.sh" "$@"; fi
+# Anything else is refused: an unknown option must never turn into a real install.
+if [[ "${1:-}" == -h || "${1:-}" == --help ]]; then sed -n '2,/^set -euo/{/^#/s/^# \{0,1\}//p;}' "$SRC/install.sh"; exit 0; fi
+if (( $# )); then die "it takes no options, only settings in front of it (see ./install.sh --help). Got: $*"; fi
 
 # ---- prerequisites
 [[ "$(uname -s)" == Darwin ]] || die "it runs on macOS only (it uses launchd)."
@@ -256,7 +259,8 @@ for attempt in 1 2 3 4 5; do
   sleep 1
 done
 UP=""
-for _ in 1 2 3 4 5 6 7 8 9 10; do
+# The server reads the old transcripts before it answers: some 15 seconds with a thousand of them.
+for _ in {1..60}; do
   if curl -fsS -o /dev/null 2>/dev/null "http://127.0.0.1:$PORT/api/poll?since=999999999"; then
     UP=1
     break

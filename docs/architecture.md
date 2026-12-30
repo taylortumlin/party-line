@@ -114,7 +114,7 @@ With `"crossSessionInbound": "accept"` in your user `~/.claude/settings.json`, b
 | Path (under `~/.party-line`, or `$PARTY_LINE_DATA`) | What |
 |---|---|
 | `config.json` | optional settings, such as `{"owner": "Sam"}` (written by you, `party-line set-owner` or `install.sh` with `PARTY_LINE_OWNER`; other keys are kept) |
-| `guide.md` | optional: your own lines for every session, added after the start-up guide (you write it; up to 4,000 characters) |
+| `guide.md` | optional: your own lines for every session, added after the start-up guide (you write it; up to 6,000 characters) |
 | `sent.jsonl` | every message you sent |
 | `posts.jsonl` | agent check-ins, help, answers, joins, claims |
 | `claims.json` | live claims (removed when empty) |

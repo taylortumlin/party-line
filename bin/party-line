@@ -90,7 +90,7 @@ Answer by replying in your session, or SendMessage with to: "Party Line" (by nam
 changes when the relay restarts); both reach {owner}.
 Everything posted is visible to {owner}. Never post secrets (passwords, tokens, keys). \
 Keep posts short and factual."""
-GUIDE_OWN_MAX = 4000  # characters of <data dir>/guide.md that go into every session
+GUIDE_OWN_MAX = 6000  # characters of <data dir>/guide.md that go into every session
 
 
 def clean_owner(name):
@@ -126,14 +126,29 @@ def owner_name():
     return clean_owner(os.environ.get("USER") or os.environ.get("LOGNAME")).capitalize() or "Owner"
 
 
-def guide():
-    """What every session is told at start-up: the guide, then the owner's own lines from <data dir>/guide.md, if any."""
-    text = GUIDE.format(owner=owner_name())
+def own_lines():
+    """The owner's own lines from <data dir>/guide.md, and how many characters of them did not fit.
+    Too long: cut after the last whole line, so no rule reaches a session half."""
     try:
         with open(os.path.join(DATA, "guide.md"), encoding="utf-8", errors="replace") as fh:
-            own = fh.read(GUIDE_OWN_MAX).strip()
+            own = fh.read().strip()
     except OSError:
-        own = ""
+        return "", 0
+    if len(own) <= GUIDE_OWN_MAX:
+        return own, 0
+    kept = own[:GUIDE_OWN_MAX]
+    if own[GUIDE_OWN_MAX] != "\n" and "\n" in kept:
+        kept = kept[:kept.rindex("\n")]
+    kept = kept.rstrip()
+    return kept, len(own) - len(kept)
+
+
+def guide():
+    """What every session is told at start-up: the guide, then the owner's own lines, if any."""
+    text = GUIDE.format(owner=owner_name())
+    own, lost = own_lines()
+    if lost:
+        own += "\n(%d more characters did not fit here. Read the end of %s.)" % (lost, os.path.join(DATA, "guide.md"))
     return text + "\n\n" + own if own else text
 
 
@@ -668,6 +683,12 @@ def doctor():
             line("ok", "data folder %s is private (mode %o)" % (DATA, st.st_mode & 0o777))
     except OSError:
         line("FAIL", "no data folder %s" % DATA, "run ./install.sh (the server creates it on first start)", essential=True)
+    own, lost = own_lines()
+    if lost:
+        line("warn", "guide.md is too long: its last %d characters are left out at every session's start" % lost,
+             "shorten %s to %d characters" % (os.path.join(DATA, "guide.md"), GUIDE_OWN_MAX))
+    elif own:
+        line("ok", "your own lines (guide.md) fit: %d of %d characters" % (len(own), GUIDE_OWN_MAX))
     if os.path.isfile(TOKEN_FILE) and os.access(TOKEN_FILE, os.R_OK):
         mode = os.stat(TOKEN_FILE).st_mode & 0o777
         if mode & 0o077:

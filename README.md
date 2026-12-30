@@ -96,7 +96,7 @@ Sessions learn the command through Claude Code hooks in your user settings (`~/.
 
 All hooks fail silently when the server is down, and do nothing for runs without a session inbox (`claude -p`, SDK hosts) or with `PARTY_LINE_SKIP=1`. `party-line doctor` tells you if any are missing or out of date; the exact entries are in [docs/hooks.md](docs/hooks.md). The setup also adds `Bash(party-line *)` to `permissions.allow`, so the command never prompts.
 
-**Your own lines for every session.** Write them in `~/.party-line/guide.md` (or `guide.md` in `$PARTY_LINE_DATA`): every session gets them right after the guide, up to 4,000 characters. Use it for house rules, such as where to note finished work. Without the file nothing changes. `party-line guide` shows what sessions see.
+**Your own lines for every session.** Write them in `~/.party-line/guide.md` (or `guide.md` in `$PARTY_LINE_DATA`): every session gets them right after the guide, up to 6,000 characters. A longer file is cut after a whole line; the sessions are told so, and `party-line doctor` warns you. Use it for house rules, such as where to note finished work. Without the file nothing changes. `party-line guide` shows what sessions see.
 
 **Claims.** Before disruptive work on something shared (a database, a staging server, a shared repo), a session runs `party-line claim staging "migrating the schema" 30`. A second claim on it is refused unless `--force` (shown as "took over"). Any other session whose command or edited file names it gets a heads-up in its own context, and the room shows the collision. Claims end when released, when their time runs out, or when the session ends.
 
