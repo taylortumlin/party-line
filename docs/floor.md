@@ -29,4 +29,4 @@ People look the same here and in the flat office. They walk in through the door,
 
 `static/world.js` is the 3D part: coloured boxes, up to ten lights, WebGL 1, no library, drawn small and scaled up. `static/floor.js` is the room and everything in it. `static/rules.js` holds what an answer, a job and an invitation may say, for both offices. Who sits in the meeting stands in `game.json`, so a phone and the Mac show the same room. In the page's console, `floor.stand(x, z, yaw)`, `floor.face(x, y, z)`, `floor.use()` and `floor.things()` move you about; `?hr=22` sets the hour, `?nolock` leaves the mouse free, `?px=2` sets the size of a pixel.
 
-The page draws at full speed only while you walk or something moves, and not at all while it is hidden. With reduced motion nobody bobs, and people appear at their desks instead of walking there.
+The page draws 60 pictures a second at most while you walk or look about, 30 while others move, about 8 when all is quiet, and none while it is hidden, so an open page doesn't keep the computer busy. With reduced motion nobody bobs, and people appear at their desks instead of walking there.

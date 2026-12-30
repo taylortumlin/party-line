@@ -368,7 +368,7 @@
   function aim(dir) {
     let best = null, bs = 1;
     const ex = you.x, ey = eyeY(), ez = you.z;
-    for (const t of things()) {
+    for (const t of reachable()) {
       const dx = t.x - ex, dy = t.y - ey, dz = t.z - ez, d = Math.hypot(dx, dy, dz); if (Math.hypot(dx, dz) > t.reach) continue;
       const along = (dx * dir[0] + dy * dir[1] + dz * dir[2]); if (along <= 0) continue;
       const off = Math.sqrt(Math.max(0, d * d - along * along)) / t.r; if (off < bs) { bs = off; best = t; }
@@ -376,11 +376,11 @@
     return best;
   }
   const NAMES = { mug: 'A cup of coffee', can: 'The watering can', cat: 'The cat' };
-  function take(h) { hold = h; dressed = ''; dress(); if (h.kind === 'done') readCard(); }
+  function take(h) { hold = h; handyAt = 0; dressed = ''; dress(); if (h.kind === 'done') readCard(); }
   function drop() {
     if (!hold) return;
     if (hold.kind === 'cat') { cat.held = false; cat.x = you.x + Math.sin(you.yaw) * 0.8; cat.z = you.z - Math.cos(you.yaw) * 0.8; if (blocked(cat.x, cat.z, 0.2)) { cat.x = you.x; cat.z = you.z; } cat.next = now() + 9000; }
-    hold = null; dressed = ''; dress();
+    hold = null; handyAt = 0; dressed = ''; dress();
   }
   let noteT = 0;
   function note(text, ms = 3600) { $('say').textContent = text; $('say').hidden = false; clearTimeout(noteT); noteT = setTimeout(() => { $('say').hidden = true; }, ms); }
@@ -413,7 +413,7 @@
 
   function meet(p) {
     if (hold && hold.kind === 'job') return give(p);
-    if (hold && hold.kind === 'mug') { hold = null; dressed = ''; dress(); confetti(p.x, 1.7, p.z, ['#ffffff', '#c99a4f'], 14, 1); words(p, ['Oh, thank you!', 'Just how I like it.', 'You remembered!', 'That will keep me going.'][fnv(p.sid + now()) % 4]); return; }
+    if (hold && hold.kind === 'mug') { hold = null; handyAt = 0; dressed = ''; dress(); confetti(p.x, 1.7, p.z, ['#ffffff', '#c99a4f'], 14, 1); words(p, ['Oh, thank you!', 'Just how I like it.', 'You remembered!', 'That will keep me going.'][fnv(p.sid + now()) % 4]); return; }
     if (hold && hold.kind === 'cat') { words(p, ['Who is this?', 'Hello, you.', 'Can it stay here?'][fnv(p.sid) % 3]); confetti(p.x, 1.7, p.z, ['#ff4d6d'], 8, 1); return; }
     const need = S.needs.find(n => n.sid === p.sid), ask = S.asks.find(a => a.sid === p.sid), out = el('div', 'm');
     const head = el('div', 'm', rankLine(p)), says = p.s.checkin && p.s.checkin.text;
@@ -444,7 +444,7 @@
     const j = hold.job, t = el('textarea'), out = el('div', 'm'); t.value = RULES.handOver(j); t.maxLength = 8000; t.setAttribute('aria-label', 'What you say with it');
     if (!p.s.sendable) return note(p.s.label + ' does not take messages.');
     show('Hand ' + j.id + ' to ' + p.s.label, el('div', 'paper', j.title), el('p', 'm', p.s.status === 'busy' ? 'They are in the middle of something.' : 'They have time.'), t, out,
-      row(btn('Keep it', hide), el('span', 'sp'), sender('Put it on the desk', [p], () => t.value.trim(), out, () => { hold = null; dressed = ''; dress(); confetti(p.x, 1.4, p.z, ['#d9b45c', '#ffffff'], 16, 1); words(p, 'I’ll take it from here.'); hide(); })));
+      row(btn('Keep it', hide), el('span', 'sp'), sender('Put it on the desk', [p], () => t.value.trim(), out, () => { hold = null; handyAt = 0; dressed = ''; dress(); confetti(p.x, 1.4, p.z, ['#d9b45c', '#ffffff'], 16, 1); words(p, 'I’ll take it from here.'); hide(); })));
   }
   function talkAll() {
     const all = [...people.values()].filter(p => p.s.sendable && !p.leaving), t = el('textarea'), out = el('div', 'm'); t.maxLength = 8000; t.placeholder = 'To all ' + all.length; t.setAttribute('aria-label', t.placeholder);
@@ -494,10 +494,10 @@
   async function water(i) {
     wet.add(i); const [x, z] = PLANTS[i]; confetti(x, 1.4, z, ['#6fb7e8', '#ffffff'], 22, 0.8); dressed = ''; dress();
     if (wet.size < PLANTS.length) return note(PLANTS.length - wet.size + ' more to go.');
-    try { const j = await move('water'); wet.clear(); hold = null; dressed = ''; dress(); note(j.said); } catch (e) { oops(e); }
+    try { const j = await move('water'); wet.clear(); hold = null; handyAt = 0; dressed = ''; dress(); note(j.said); } catch (e) { oops(e); }
   }
   async function jobs() {
-    if (hold && hold.kind === 'job') { hold = null; dressed = ''; dress(); return note('Back on the board.'); }
+    if (hold && hold.kind === 'job') { hold = null; handyAt = 0; dressed = ''; dress(); return note('Back on the board.'); }
     if (hold) return note('Your hands are full.');
     try { await full(); } catch (e) { return oops(e); }
     const J = S.full.jobs, part = (name, list, fn) => { if (!list.length) return []; const ol = el('ol'); for (const j of list) { const b = btn('', () => fn(j)); b.append(el('b', '', j.id + ' '), el('span', 'm', j.app), el('div', '', j.title)); const li = el('li'); li.append(b); ol.append(li); } return [el('b', '', name), ol]; };
@@ -544,6 +544,8 @@
   function lock() { if (touch || !playing || Q.has('nolock')) return; const c = $('cv'); try { const p = c.requestPointerLock && c.requestPointerLock(); if (p && p.catch) p.catch(() => {}); } catch (e) { /* drag to look instead */ } }
   const locked = () => document.pointerLockElement === $('cv');
   function use() { if (box.open || !playing) return; const t = aimNow(); if (t) t.use(); }
+  let handy = [], handyAt = 0;
+  const reachable = () => { if (performance.now() - handyAt > 100) { handy = things(); handyAt = performance.now(); } return handy; };
   const aimNow = () => aim(locked() || touch || !mouse ? world.fwd : world.ray(mouse[0], mouse[1]));
   addEventListener('keydown', e => {
     if (e.code === 'Escape' && box.open) { e.preventDefault(); hide(); return; }
@@ -614,20 +616,27 @@
   addEventListener('resize', size); size();
   let last = 0, skyAt = 0;
   function frame(ts) {
-    const dt = Math.min(0.06, (ts - last) / 1000 || 0.016), t = ts / 1000; last = ts;
+    const dt = Math.min(0.13, (ts - last) / 1000 || 0.016), t = ts / 1000; last = ts; drawn++; if (keys.size || stick.x || stick.y) stirred = now();
     if (ts - skyAt > 60000) { skyAt = ts; const h = hourNow(); if (Math.abs(h - hour) > 0.2) { hour = h; set('sky', sky(h)); dressed = ''; dress(); } }
     walk(dt); walkPeople(dt); prowl(dt);
     if (!playing && !CALM) you.yaw = Math.sin(t * 0.12) * 0.35;
     render(t); overlay();
     schedule();
   }
-  // Smooth while you walk; an idle page draws a few pictures a second, a hidden one none.
+  // How often a picture is drawn: 60 a second at most, while you walk or look about; 30 while others walk or something
+  // flies; about 8 when all is quiet, also with you standing there; none while the page is hidden. A key, a mouse
+  // movement or a finger brings it back at once (stir). A page left open must not keep a computer busy.
+  let stirred = 0, waiting = 0, asked = 0, drawn = 0;
   function schedule() {
     if (document.hidden) return;
-    const lively = (playing && document.hasFocus() && !box.open) || bits.length || planes.length || [...people.values()].some(p => p.path.length);
-    if (lively) requestAnimationFrame(frame); else setTimeout(() => requestAnimationFrame(frame), box.open ? 160 : 90);
+    const mine = playing && !box.open && document.hasFocus() && now() - stirred < 1500;
+    const others = bits.length || planes.length || party > now() || [...people.values()].some(p => p.path.length);
+    const gap = mine ? 15 : others ? 31 : 125;
+    waiting = setTimeout(() => { waiting = 0; asked = requestAnimationFrame(frame); }, Math.max(0, gap - (performance.now() - last) - 2));
   }
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) { last = 0; requestAnimationFrame(frame); poll(); } });
+  function stir() { const late = now() - stirred > 1500; stirred = now(); if (late && waiting) { clearTimeout(waiting); waiting = 0; asked = requestAnimationFrame(frame); } }
+  for (const k of ['keydown', 'mousemove', 'mousedown', 'touchstart', 'touchmove', 'wheel']) addEventListener(k, stir, { passive: true, capture: true });
+  document.addEventListener('visibilitychange', () => { clearTimeout(waiting); cancelAnimationFrame(asked); waiting = 0; if (!document.hidden) { last = performance.now(); asked = requestAnimationFrame(frame); poll(); } });
   function prowl(dt) {
     if (cat.held) return;
     if (!cat.to && now() > cat.next && !CALM) { for (let i = 0; i < 8; i++) { const x = 1 + Math.random() * 16.5, z = [2.1, 5.1, 8.2, 11.4][Math.floor(Math.random() * 4)]; if (!blocked(x, z, 0.2)) { cat.to = [[cat.x > 9 ? 17.2 : 3.4, cat.z], [cat.x > 9 ? 17.2 : 3.4, z], [x, z]]; break; } } }
@@ -658,6 +667,6 @@
 
   fetch('/api/config').then(r => r.json()).then(c => { S.owner = c.owner || 'boss'; if (c.owner) document.querySelector('#start b').textContent = 'Good to see you, ' + c.owner + '.'; }).catch(() => {});
   // Test hooks, and handy in the console.
-  window.floor = { S, you, people, happen, stop: nextStop, onRound: () => round, meeting, chairs: CHAIRS, begin, use, drop, things, hide, holding: () => hold, target: () => target && target.text, stand(x, z, yaw = 0, pitch = 0) { Object.assign(you, { x, z, yaw, pitch }); }, face(x, y, z) { you.yaw = Math.atan2(x - you.x, -(z - you.z)); you.pitch = Math.atan2(y - 1.62, Math.hypot(x - you.x, z - you.z)); }, blocked };
+  window.floor = { S, you, people, drawn: () => drawn, fresh() { handyAt = 0; }, happen, stop: nextStop, onRound: () => round, meeting, chairs: CHAIRS, begin, use, drop, things, hide, holding: () => hold, target: () => target && target.text, stand(x, z, yaw = 0, pitch = 0) { Object.assign(you, { x, z, yaw, pitch }); }, face(x, y, z) { you.yaw = Math.atan2(x - you.x, -(z - you.z)); you.pitch = Math.atan2(y - 1.62, Math.hypot(x - you.x, z - you.z)); }, blocked };
   poll(); requestAnimationFrame(frame);
 })();
