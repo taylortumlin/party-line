@@ -1662,6 +1662,107 @@ def asks():
     return out
 
 
+# --------------------------------------------------------------------------- a session's screen, for the walk-in office
+# What a session is doing, step by step, for whoever looks over its shoulder. Commands, file contents and results stay
+# out of it, because they can hold a password: a step is told by its own description, a file's name, or a program's name.
+SCREEN_STEPS, SCREEN_BYTES = 14, (TAIL_BYTES, 8 * TAIL_BYTES)
+# Only these names are ever taken out of a command, so nothing else in it can slip through.
+PROGRAMS = set("""awk brew bun cargo cat claude cmake cp curl deno diff docker ffmpeg find gcc gh git go gradle grep head
+java jq kubectl ls make mkdir mv mysql node npm npx openssl perl php ping pip pip3 pnpm psql pytest python python3 rclone
+rg rm rsync ruby rustc scp sed sqlite3 ssh swift swiftc systemctl tail tar terraform tmux uv wget xcodebuild yarn zip""".split())
+WORD_RE = re.compile(r"(?:^|[;&|(\n]\s*)(?:[\w./~-]*/)?([a-z0-9]+)(?=\s|$)")
+_SCREEN = {}   # path -> (size, screen)
+
+
+def step_words(tool, inp):
+    inp = inp if isinstance(inp, dict) else {}
+    name = one_line(os.path.basename(str(inp.get("file_path") or inp.get("notebook_path") or "")), 60)
+    about = one_line(str(inp.get("description") or ""), 140)
+    if tool == "Bash":
+        if about:
+            return about
+        for w in WORD_RE.findall(str(inp.get("command") or "")[:4000]):
+            if w in PROGRAMS:
+                return "Runs " + w
+        return "Runs a command"
+    if tool in ("Edit", "Write", "NotebookEdit"):
+        return ("Writes " if tool == "Write" else "Changes ") + (name or "a file")
+    if tool == "Read":
+        return "Reads " + (name or "a file")
+    if tool in ("Grep", "Glob", "LS"):
+        return "Searches the files"
+    if tool == "WebFetch":
+        host = urlparse(str(inp.get("url") or "")).hostname
+        return "Reads " + (one_line(host, 60) if host else "a web page")
+    if tool == "WebSearch":
+        return "Searches the web"
+    if tool in ("Agent", "Task"):
+        return "Sends a helper" + (": " + about if about else "")
+    if tool == "SendMessage":
+        return "Writes to somebody"
+    if tool == "AskUserQuestion":
+        return "Asks you something"
+    if tool == "ExitPlanMode":
+        return "Shows you a plan"
+    return "Uses " + one_line(str(tool or "?").split("__")[-1].replace("_", " "), 60)
+
+
+def screen_of(path):
+    """{"steps": [{"ts", "kind", "text", "state": "done"|"failed"|"running"}], "said": {"ts", "text"} or None}, oldest first."""
+    try:
+        size = os.path.getsize(path)
+    except OSError:
+        return {"steps": [], "said": None}
+    hit = _SCREEN.get(path)
+    if hit and hit[0] == size:
+        return hit[1]
+    for limit in SCREEN_BYTES:                # one big result can fill the short look, so there is a longer one
+        steps, open_, said, turn = [], {}, None, None
+        try:
+            with open(path, "rb") as fh:
+                fh.seek(max(0, size - limit))
+                lines = fh.read(limit).split(b"\n")
+        except OSError:
+            break
+        for ln in lines[1:] if size > limit else lines:
+            if not (b'"type":"assistant"' in ln or b'"type":"user"' in ln):
+                continue
+            try:
+                d = json.loads(ln)
+            except ValueError:
+                continue
+            if not isinstance(d, dict) or d.get("isSidechain") or d.get("type") not in ("assistant", "user"):
+                continue
+            content, ts, mid = (d.get("message") or {}).get("content"), iso_ms(d.get("timestamp")), (d.get("message") or {}).get("id")
+            for c in content if isinstance(content, list) else []:
+                kind = c.get("type") if isinstance(c, dict) else None
+                if kind == "tool_use":
+                    if mid != turn:           # the next message: what is open from before went to the background, or was lost
+                        for old in open_.values():
+                            old["state"] = "done"
+                        open_, turn = {}, mid
+                    st = {"ts": ts, "kind": activity_kind(str(c.get("name") or "")), "text": step_words(c.get("name"), c.get("input")), "state": "running"}
+                    steps.append(st)
+                    open_[c.get("id")] = st
+                elif kind == "tool_result" and c.get("tool_use_id") in open_:
+                    open_.pop(c["tool_use_id"])["state"] = "failed" if c.get("is_error") else "done"
+                elif kind == "text" and d["type"] == "assistant" and str(c.get("text") or "").strip():
+                    said = {"ts": ts, "text": str(c["text"]).strip()[:900]}
+        if len(steps) >= SCREEN_STEPS or size <= limit:
+            break
+    out = {"steps": steps[-SCREEN_STEPS:], "said": said}
+    _SCREEN[path] = (size, out)
+    return out
+
+
+def screen(sid):
+    with ROOM.lock:
+        s = next((x for x in ROOM.live if x["sid"] == sid), None)
+        path = ROOM.paths.get(sid) if s else None
+        got = {k: s[k] for k in ("sid", "label", "status", "updatedAt")} if s else None
+    return dict(got, **(screen_of(path) if path else {"steps": [], "said": None})) if got else None
+
+
 # --------------------------------------------------------------------------- helpers
 # A session's subagents write <transcript>/subagents/agent-<id>.jsonl plus a .meta.json that gets
 # "finished": true when the agent stops. Running = not finished and its transcript written lately
@@ -2404,6 +2505,9 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/api/game":
             with ROOM.lock:
                 return self._json(200, game_state(full=True))
+        if u.path == "/api/screen":
+            got = screen(parse_qs(u.query).get("sid", [""])[0][:80])
+            return self._json(200, got) if got else self._json(404, {"error": "that session is not here"})
         if u.path == "/api/search":
             qs = parse_qs(u.query)
             try:

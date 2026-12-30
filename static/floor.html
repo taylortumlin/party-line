@@ -12,7 +12,7 @@
 <canvas id="cv" tabindex="0" aria-label="The office, seen with your own eyes. Walk with W A S D, look with the mouse, use things with E."></canvas>
 <div id="tags" aria-hidden="true"></div>
 <div id="dot" aria-hidden="true"></div>
-<div id="top"><span id="money"></span><span id="calls" role="status"></span><span class="sp"></span><a href="office.html" id="flat">Flat office</a></div>
+<div id="top"><span id="money"></span><span id="calls" role="status"></span><span class="sp"></span><button type="button" id="snd" aria-label="Sound">🔊</button><a href="office.html" id="flat">Flat office</a></div>
 <div id="hint" role="status"></div>
 <div id="say" role="status" hidden></div>
 <div id="held" hidden></div>
@@ -23,11 +23,12 @@
   <p><b>Good to see you, boss.</b></p>
   <p id="keys">Walk with <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> and look with the mouse. <kbd>E</kbd> uses what you look at, <kbd>Q</kbd> puts down what you carry, <kbd>Esc</kbd> frees the mouse.</p>
   <p id="news"></p>
-  <p><button type="button" class="go" id="goround">Start your round</button> <button type="button" id="go">Just walk in</button></p></div></div>
+  <p><button type="button" class="go" id="goround">Start your round</button> <button type="button" id="go">Just walk in</button> <label id="sndL"><input type="checkbox" id="sndOn"> Sound (<kbd>M</kbd>)</label></p></div></div>
 <div id="box" class="box" role="dialog" aria-modal="true" aria-labelledby="boxT" hidden><div class="bar"><span id="boxT"></span><button type="button" id="boxX" aria-label="Close">×</button></div><div class="in" id="boxIn"></div></div>
 <div id="lost" hidden>Lost touch with Party Line. Retrying…</div>
 <script src="rules.js"></script>
 <script src="world.js"></script>
+<script src="sound.js"></script>
 <script src="floor.js"></script>
 </body>
 </html>

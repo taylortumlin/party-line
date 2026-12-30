@@ -271,6 +271,59 @@ def live(sid, label, status="idle", **kw):
     return row
 
 
+class ScreenTest(unittest.TestCase):
+    """What the walk-in office shows of a session's work: steps in words, never a command or a result."""
+    def path(self, rows):
+        p = os.path.join(TMP, "screen-%d.jsonl" % len(server._SCREEN))
+        with open(p, "w") as fh:
+            fh.writelines(json.dumps(r, separators=(",", ":")) + "\n" for r in rows)   # as Claude Code writes them
+        return p
+
+    @staticmethod
+    def use(i, name, **inp):
+        return assistant("s%s" % i, [{"type": "tool_use", "id": "u%s" % i, "name": name, "input": inp}], i)
+
+    @staticmethod
+    def result(i, bad=False):
+        return {"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "u%s" % i, "content": "hunter2", "is_error": bad}]}}
+
+    def test_steps_and_their_state(self):
+        rows = [self.use(1, "Read", file_path="/a/b/notes.md"), self.result(1), assistant("t", [{"type": "text", "text": "I found it."}], 2),
+                self.use(3, "Bash", command="make", description="Build it"), self.result(3, True), dict(self.use(4, "Edit", file_path="/a/x.py"), isSidechain=True),
+                self.use(5, "Edit", file_path="/a/b/app.py", new_string="hunter2")]
+        got = server.screen_of(self.path(rows))
+        self.assertEqual([(s["text"], s["state"], s["kind"]) for s in got["steps"]],
+                         [("Reads notes.md", "done", "read"), ("Build it", "failed", "shell"), ("Changes app.py", "running", "edit")])
+        self.assertEqual(got["said"]["text"], "I found it.")
+        self.assertNotIn("hunter2", json.dumps(got))
+
+    def test_what_was_left_open_before_does_not_run_for_ever(self):
+        two = assistant("m", [{"type": "tool_use", "id": "u%d" % i, "name": "Read", "input": {"file_path": "f%d" % i}} for i in (2, 3)], 2)
+        states = lambda *rows: [s["state"] for s in server.screen_of(self.path(rows))["steps"]]
+        self.assertEqual(states(self.use(1, "Read"), two), ["done", "running", "running"])
+        self.assertEqual(states(self.use(1, "Read"), two, self.result(3)), ["done", "running", "done"])
+
+    def test_a_command_never_shows(self):
+        for cmd, say in (("TOKEN=hunter2 curl -H 'x: hunter2' https://x", "Runs a command"), ("cd /x/hunter2 && git push", "Runs git"), ("/usr/bin/python3 -c 'hunter2'", "Runs python3"),
+                         ("echo 'a; hunter2 b'", "Runs a command"), ("hunter2", "Runs a command"), ("", "Runs a command"), ("cat x | grep hunter2", "Runs cat")):
+            self.assertEqual(server.step_words("Bash", {"command": cmd}), say)
+        self.assertEqual(server.step_words("WebFetch", {"url": "https://user:hunter2@example.com/hunter2?k=hunter2"}), "Reads example.com")
+        self.assertEqual(server.step_words("mcp__some_app__get_file", {"key": "hunter2"}), "Uses get file")
+        for tool in ("Grep", "SendMessage", "WebSearch", "AskUserQuestion", "Write", None):
+            self.assertNotIn("hunter2", server.step_words(tool, {"pattern": "hunter2", "message": "hunter2", "query": "hunter2", "content": "hunter2"}))
+
+    def test_a_long_one_shows_its_end_and_a_strange_one_nothing(self):
+        rows = [r for i in range(40) for r in (self.use(i, "Read", file_path="f%d" % i), self.result(i))]
+        self.assertEqual([s["text"] for s in server.screen_of(self.path(rows))["steps"]], ["Reads f%d" % i for i in range(26, 40)])
+        self.assertEqual(server.screen_of(self.path([{"type": "user", "message": None}, {"type": "assistant", "message": {"content": "x"}}])), {"steps": [], "said": None})
+        self.assertEqual(server.screen_of("/nowhere"), {"steps": [], "said": None})
+
+    def test_only_a_session_that_is_here(self):
+        with mock.patch.object(server.ROOM, "live", [live("aaaa", "notes")]), mock.patch.object(server.ROOM, "paths", {"aaaa": self.path([self.use(1, "Glob")])}):
+            self.assertIsNone(server.screen("bbbb"))
+            self.assertEqual(server.screen("aaaa")["steps"][0]["text"], "Searches the files")
+
+
 class NeedsTest(unittest.TestCase):
     SID = "ffffffff-0000-0000-0000-000000000010"
 

@@ -5,7 +5,7 @@
    office. Nothing is sent to a session without a button that says so. */
 (function () {
   'use strict';
-  const { World, Boxes, place } = window.partyWorld, RULES = window.partyRules;
+  const { World, Boxes, place } = window.partyWorld, RULES = window.partyRules, SND = window.partySound;
   const $ = id => document.getElementById(id), now = () => Date.now();
   const Q = new URLSearchParams(location.search), CALM = matchMedia('(prefers-reduced-motion: reduce)').matches;
   let TOKEN = (document.querySelector('meta[name="party-token"]') || {}).content || '';
@@ -147,7 +147,7 @@
   const GOODS_SOLID = { fish: [17.9, 5, 0.5, 1.2], juke: [16.6, 14.9, 1, 0.7] };
 
   // ------------------------------------------------------------------ state
-  const S = { rev: 0, boot: '', loaded: false, okAt: 0, sessions: [], needs: [], asks: [], game: null, full: null, owner: 'boss', version: '', log: new Map(), racks: { on: false, ok: false, rev: -1, groups: [] } };
+  const S = { rev: 0, boot: '', loaded: false, okAt: 0, sessions: [], needs: [], asks: [], game: null, full: null, owner: 'boss', version: '', log: new Map(), racks: { on: false, ok: false, rev: -1, groups: [] }, calls: new Set() };
   const you = { x: 10, z: 14.9, yaw: 0, pitch: -0.08, step: 0, fast: 0 };
   let hold = null;                 // what you carry: {kind: 'job'|'done'|'mug'|'can'|'cat', …}
   let playing = false, target = null, closing = 0, party = 0;
@@ -199,6 +199,7 @@
       Object.assign(S, { boot: j.boot, version: j.version, rev: j.rev, okAt: now(), sessions: j.sessions || [], needs: j.needs || [], asks: j.asks || [], guard: j.guard, loaded: true });
       if (j.game) S.game = Object.assign({}, S.full || {}, j.game);
       staff(first); dress();
+      const calls = new Set([...S.asks, ...S.needs].map(c => c.sid)); if (!first && [...calls].some(c => !S.calls.has(c))) SND.ring(8.95, 13.15); S.calls = calls;
       if (j.racks && j.racks.on && (j.racks.rev !== S.racks.rev || j.racks.ok !== S.racks.ok)) loadRacks();
       for (const ev of j.events || []) if (['post', 'peer', 'reply'].includes(ev.kind) && ev.from && ev.from.sid) S.log.set(ev.id, ev);
       if (S.log.size > 900) for (const k of [...S.log.keys()].slice(0, 300)) S.log.delete(k);
@@ -236,14 +237,15 @@
     return out;
   }
   const downs = () => S.racks.ok ? S.racks.groups.flatMap(g => g.items.filter(i => i.state === 'down')) : [];
-  async function loadRacks() { try { const r = await fetch('/api/racks', { cache: 'no-store' }); if (!r.ok) return; const j = await r.json(), before = downs().length, known = S.racks.rev >= 0; Object.assign(S.racks, j); dressed = ''; dress(); const d = downs(); if (known && d.length > before) note(d[0].name + ' went down. The server room is red.', 7000); } catch (e) { /* the next poll asks again */ } }
+  async function loadRacks() { try { const r = await fetch('/api/racks', { cache: 'no-store' }); if (!r.ok) return; const j = await r.json(), before = downs().length, known = S.racks.rev >= 0; Object.assign(S.racks, j); dressed = ''; dress(); const d = downs(); if (known && d.length > before) SND.alarm(23.7, 3.1); if (known && d.length > before) note(d[0].name + ' went down. The server room is red.', 7000); } catch (e) { /* the next poll asks again */ } }
   function staff(first) {
     assignShirts(S.sessions);
     const here = new Set(S.sessions.map(s => s.sid));
     for (const s of S.sessions) {
       let p = people.get(s.sid);
-      if (!p) { people.set(s.sid, p = { sid: s.sid, desk: -1, couch: -1, line: -1, meet: -1, x: DOOR.x, z: DOOR.z, y: 0, yaw: Math.PI / 2, path: [], meshes: {}, step: 0, words: null }); p.fresh = first; }
+      if (!p) { people.set(s.sid, p = { sid: s.sid, desk: -1, couch: -1, line: -1, meet: -1, x: DOOR.x, z: DOOR.z, y: 0, yaw: Math.PI / 2, path: [], meshes: {}, step: 0, words: null }); p.fresh = first; if (!first) SND.door(DOOR.x, DOOR.z); }
       p.s = s; p.leaving = false;
+      const act = s.activity || {}; if (!p.feed) p.feed = [0, 1, 2, 3, 4].map(i => ({ kind: act.kind, seed: fnv(s.sid + i) })); else if (act.ts !== p.actAt) { p.feed.push({ kind: act.kind, seed: fnv(s.sid + act.ts) }); p.feed.shift(); } p.actAt = act.ts;
       const shirt = shirts.get(baseName(s.label)); if (shirt !== p.shirt) { p.shirt = shirt; for (const m of Object.values(p.meshes)) world.drop(m); p.meshes = {}; }
       const rest = !(meeting() && meeting().sids.includes(s.sid)) && s.status === 'idle' && now() - (s.updatedAt || now()) > 7200000 && stateOf(p) === 'idle', was = p.meet + ':' + p.line + ':' + p.couch + ':' + p.desk;
       const others = [...people.values()].filter(o => o !== p && !o.leaving);
@@ -278,24 +280,27 @@
     const side = (x0 + to.x) / 2 < 10 ? 3.4 : 16.7;
     p.path = [...pre, [x0, a], ...(Math.abs(a - b) > 0.6 ? [[side, a], [side, b]] : []), [to.x > 18 ? 18.2 : to.x, b], [to.x, to.z]]; p.sits = false; p.y = 0;
   }
+  /** You stand near enough to be noticed. Somebody at a desk doesn't see you behind their back, and works on. */
+  const notices = p => playing && Math.hypot(you.x - p.x, you.z - p.z) < 2.6 && !(p.sits && p.desk >= 0 && p.meet < 0 && you.z < p.z + 0.35);
   function walkPeople(dt) {
     for (const p of [...people.values()]) {
-      let left = dt * 1.9;
+      let left = dt * 1.9; const steps = p.step;
       while (p.path.length && left > 0) {
         const [x, z] = p.path[0], dx = x - p.x, dz = z - p.z, d = Math.hypot(dx, dz);
         if (d < 0.02) { p.path.shift(); continue; }
         const k = Math.min(1, left / d); p.x += dx * k; p.z += dz * k; p.step += d * k; left -= d * k; p.yaw = Math.atan2(dx, dz);
       }
-      if (!p.path.length && !p.sits && p.goal) { if (p.goal.out) { for (const m of Object.values(p.meshes)) world.drop(m); people.delete(p.sid); continue; } p.x = p.goal.x; p.z = p.goal.z; p.y = p.goal.y || 0; p.yaw = p.goal.yaw; p.sits = !p.goal.stand; if (!p.sits) p.goal = null; if (p.errand) arrive(p); }
+      if (Math.floor(steps / 0.7) !== Math.floor(p.step / 0.7)) SND.step(p.x, p.z, p.x > SR.x0 && p.z < SR.z1);
+      if (!p.path.length && !p.sits && p.goal) { if (p.goal.out) { SND.door(DOOR.x, DOOR.z); for (const m of Object.values(p.meshes)) world.drop(m); people.delete(p.sid); continue; } p.x = p.goal.x; p.z = p.goal.z; p.y = p.goal.y || 0; p.yaw = p.goal.yaw; p.sits = !p.goal.stand; if (!p.sits) p.goal = null; if (p.errand) arrive(p); }
       if (p.errand && p.errand.until && now() > p.errand.until) go(p, spotFor(p));
       // somebody who wants you, or whom you stand next to, turns to you
-      if (!p.path.length) { const d = Math.hypot(you.x - p.x, you.z - p.z), want = d < 2.6 && playing ? Math.atan2(you.x - p.x, you.z - p.z) : p.guest && p.guest.until > now() ? Math.atan2(p.guest.p.x - p.x, p.guest.p.z - p.z) : p.face ?? spotFor(p).yaw; let t = want - p.yaw; t = Math.atan2(Math.sin(t), Math.cos(t)); p.yaw += t * Math.min(1, dt * 6); }
+      if (!p.path.length) { const want = notices(p) ? Math.atan2(you.x - p.x, you.z - p.z) : p.guest && p.guest.until > now() ? Math.atan2(p.guest.p.x - p.x, p.guest.p.z - p.z) : p.face ?? spotFor(p).yaw; let t = want - p.yaw; t = Math.atan2(Math.sin(t), Math.cos(t)); p.yaw += t * Math.min(1, dt * 6); }
     }
   }
   function poseOf(p, t) {
     if (p.path.length) return Math.floor(p.step * 3) % 2 ? 'walk1' : 'walk2';
     if (!p.sits) return p.line >= 0 && (CALM || (t + p.line) % 3 < 1.2) ? 'hail' : 'stand';
-    const st = stateOf(p), close = Math.hypot(you.x - p.x, you.z - p.z) < 2.6;
+    const st = stateOf(p), close = notices(p);
     if (p.five > now()) return 'raise';
     if (st === 'need' || st === 'asks') return CALM || t % 2.4 < 1.5 ? 'raise' : 'sit';
     if ((st === 'busy' || st === 'shell') && !close) return 'type';
@@ -305,7 +310,7 @@
   // ------------------------------------------------------------------ what happens in the room
   function happen(ev) {
     const from = ev.from && people.get(ev.from.sid);
-    if (ev.kind === 'peer' && from) for (const t of ev.to || []) { const b = people.get(t.sid); if (b && b !== from && !visit(from, b, clip(ev.text, 90))) { planes.push({ a: from, b, t: now() }); words(from, clip(ev.text, 90)); } }
+    if (ev.kind === 'peer' && from) for (const t of ev.to || []) { const b = people.get(t.sid); if (b && b !== from && !visit(from, b, clip(ev.text, 90))) { SND.paper(from.x, from.z); planes.push({ a: from, b, t: now() }); words(from, clip(ev.text, 90)); } }
     if (from && ev.kind === 'post' && ev.type === 'checkin') { words(from, clip(ev.text, 110)); if (/^done\b/i.test(ev.text || '')) { confetti(from.x, 1.8, from.z); full().then(dress).catch(() => {}); } }
     if (from && ev.kind === 'reply' && (ev.text || '').trim()) words(from, clip(ev.text, 160), 12000);
   }
@@ -317,19 +322,20 @@
     return true;
   }
   function arrive(p) { const e = p.errand; words(p, e.text, 5000); e.until = now() + 5200; e.b.guest = { p, until: e.until }; }
-  const words = (p, text, ms = 7000) => { p.words = { text, until: now() + ms }; };
+  const words = (p, text, ms = 7000) => { p.words = { text, until: now() + ms }; SND.voice(p.x, p.z, fnv(p.sid), text); };
   function confetti(x, y, z, colours = ['#ff4d6d', '#ffd23f', '#4dff7a', '#4db8ff', '#c77dff'], n = 36, v = 2.2) { if (CALM) return; for (let i = 0; i < n; i++) bits.push({ x, y, z, vx: (Math.random() - 0.5) * v, vy: 1 + Math.random() * v, vz: (Math.random() - 0.5) * v, c: colours[i % colours.length], t: now() + 1600 }); }
+  const KIND = { edit: '#4db8ff', shell: '#ffa63a', agent: '#c77dff', read: '#5fe3e3', web: '#5fe3e3', tool: '#5fe3e3' };   // what kind of work a line on a screen is
   let dressed = '';
   /** Everything that changes now and then: folders, papers on the board, screens, lamps, what the shop brought. */
   function dress() {
-    const g = S.game, sig = JSON.stringify([g && g.owned, g && g.dry, wet.size, S.full && S.full.cards.map(c => c.id), hold && hold.id, g && g.today, S.racks.rev, S.full && S.full.jobs && S.full.jobs.list.length, [...people.values()].map(p => [p.desk, stateOf(p), (p.s.activity || {}).kind]), guard(), S.game && S.game.closed && 1, hour | 0, meeting() && meeting().ts]);
+    const g = S.game, sig = JSON.stringify([g && g.owned, g && g.dry, wet.size, S.full && S.full.cards.map(c => c.id), hold && hold.id, g && g.today, S.racks.rev, S.full && S.full.jobs && S.full.jobs.list.length, [...people.values()].map(p => [p.desk, stateOf(p), p.actAt]), guard(), S.game && S.game.closed && 1, hour | 0, meeting() && meeting().ts]);
     if (sig === dressed) return; dressed = sig;
     const B = new Boxes(), G = new Boxes(), D2 = new Boxes(), t = trays();
     for (const [i, d] of DESKS.entries()) {
       const p = [...people.values()].find(o => o.desk === i && !o.leaving), st = p ? stateOf(p) : 'off', act = p && (p.s.activity || {}).kind;
-      const c = st === 'need' ? '#e23b2e' : st === 'asks' ? '#ffb000' : st === 'busy' || st === 'shell' ? ({ edit: '#4db8ff', shell: '#ffa63a', agent: '#c77dff', read: '#5fe3e3', web: '#5fe3e3', tool: '#5fe3e3' })[act] || '#f4f6ff' : '#10141c';
+      const c = st === 'need' ? '#e23b2e' : st === 'asks' ? '#ffb000' : st === 'busy' || st === 'shell' ? KIND[act] || '#f4f6ff' : '#10141c';
       B.b(d.x - 0.79, 0.87, d.z - 0.175, 0.46, 0.32, 0.02, c === '#10141c' ? c : dark(c, 0.72), 0, 1);
-      if (c !== '#10141c') for (let r = 0; r < 5; r++) B.b(d.x - 0.42 - 0.05 - (fnv(i + 'l' + r) % 5) * 0.045, 1.12 - r * 0.055, d.z - 0.182, 0.08 + (fnv(i + 'w' + r) % 4) * 0.03, 0.025, 0.01, c, 0, 1);
+      if (c !== '#10141c') p.feed.forEach((q, r) => { const w = 0.1 + (q.seed % 5) * 0.045, in_ = ((q.seed >> 5) % 3) * 0.03; B.b(d.x - 0.36 - in_ - w, 1.12 - r * 0.055, d.z - 0.182, w, 0.025, 0.01, st === 'need' || st === 'asks' ? c : KIND[q.kind] || '#f4f6ff', 0, 1); });   // one line for each of the last steps, the newest below
       if (p) B.b(d.x - 0.62, 1.25, d.z - 0.03, 0.12, 0.07, 0.12, st === 'idle' ? '#5a5f6e' : st === 'busy' ? '#4dff7a' : c, 0, st === 'idle' ? 0 : 1);
     }
     for (const [k, list] of t) list.forEach((c, i) => { const [x, z] = k === 'you' ? [10.85, 13.02] : [DESKS[k].x + 0.44, DESKS[k].z - 0.16]; folder(B, x + (i % 2) * 0.02, (k === 'you' ? 0.87 : 0.79) + i * 0.036, z, '#5fae6a'); });
@@ -366,6 +372,7 @@
       const name = p.s.label, st = stateOf(p);
       const what = hold && hold.kind === 'job' ? 'Give ' + hold.job.id + ' to ' + name : hold && hold.kind === 'mug' ? 'Bring ' + name + ' a coffee' : hold && hold.kind === 'cat' ? 'Show ' + name + ' the cat' : (st === 'need' || st === 'asks' ? name + ' wants a word' : 'Talk to ' + name);
       add(p.x, p.sits ? 1.2 : 1.35, p.z, 0.5, what, () => meet(p), 2.7);
+      if (!hold && p.desk >= 0 && p.meet < 0 && you.z < DESKS[p.desk].z) add(DESKS[p.desk].x - 0.56, 1.03, DESKS[p.desk].z - 0.18, 0.34, 'Look at ' + name + '’s screen', () => shoulder(p), 2.6);
     }
     for (const [k, list] of trays()) if (!hold) { const [x, y, z] = k === 'you' ? [11, 0.95, 13.2] : [DESKS[k].x + 0.6, 0.85, DESKS[k].z + 0.04]; add(x, y, z, 0.24, `Pick up what is finished (${list.length})`, () => take({ kind: 'done', id: list[list.length - 1].id, card: list[list.length - 1] })); }
     if (hold && hold.kind === 'done') add(11, 0.95, 13.2, 0.4, 'Stamp it: seen', stamp, 2.8);
@@ -373,6 +380,7 @@
     if (!hold) add(9.62, 0.9, 13.28, 0.24, 'Open the shop catalogue', shop);
     if (!hold) add(10.17, 0.93, 13.05, 0.22, 'Take the megaphone: talk to everybody', () => talkAll());
     if (S.full && S.full.jobs && S.full.jobs.on) add(0.05, 1.7, 6.5, 1.15, hold && hold.kind === 'job' ? 'Pin the folder back' : `The job board (${S.full.jobs.list.length})`, jobs, 3);
+    if (!hold) add(0.05, 1.8, 9.6, 0.8, `Finished today (${doneToday()})`, wall, 3);
     if (!hold) add(19.2, 1.2, 7.5, 0.55, 'Take a cup of coffee', () => take({ kind: 'mug' }));
     if (hold && hold.kind === 'mug') add(19.2, 1.2, 7.5, 0.55, 'Put the cup back', drop);
     PLANTS.forEach(([x, z], i) => { if (g && g.lights.water) return; if (hold && hold.kind === 'can') { if (!wet.has(i)) add(x, 0.8, z, 0.45, 'Water it', () => water(i)); } else if (!hold) add(x, 0.8, z, 0.45, 'Take the watering can', () => take({ kind: 'can' })); });
@@ -399,7 +407,7 @@
     return best;
   }
   const NAMES = { mug: 'A cup of coffee', can: 'The watering can', cat: 'The cat' };
-  function take(h) { hold = h; handyAt = 0; dressed = ''; dress(); if (h.kind === 'done') readCard(); }
+  function take(h) { hold = h; handyAt = 0; dressed = ''; dress(); if (h.kind === 'mug') SND.cup(); else if (h.kind === 'cat') SND.cat(); else SND.paper(); if (h.kind === 'done') readCard(); }
   function drop() {
     if (!hold) return;
     if (hold.kind === 'cat') { cat.held = false; cat.x = you.x + Math.sin(you.yaw) * 0.8; cat.z = you.z - Math.cos(you.yaw) * 0.8; if (blocked(cat.x, cat.z, 0.2)) { cat.x = you.x; cat.z = you.z; } cat.next = now() + 9000; }
@@ -455,7 +463,34 @@
     show(p.s.label, head, el('div', 'paper', says ? '“' + says + '”' + '\n' + ago(p.s.checkin.ts) : 'Has not said yet what this is about.'),
       row(btn('High five', () => { hide(); p.five = now() + 1300; confetti((p.x + you.x) / 2, 1.6, (p.z + you.z) / 2); words(p, 'Yes!'); }), btn('Good work!', () => { hide(); words(p, ['Thanks, boss.', 'Means a lot.', 'It was a team effort.'][fnv(p.sid + now()) % 3]); confetti(p.x, 1.8, p.z, ['#ffd23f'], 12, 1.2); })),
       el('p', 'm', 'These two stay between you and the room. Below is what really reaches the session.'),
-      row(p.s.sendable && btn('Say something…', () => speak(p), 'go'), p.s.link && link('Open the session', p.s.link), el('span', 'sp'), btn('Walk on', hide)));
+      row(p.s.sendable && btn('Say something…', () => speak(p), 'go'), btn('Look at the screen', () => shoulder(p)), p.s.link && link('Open the session', p.s.link), el('span', 'sp'), btn('Walk on', hide)));
+  }
+  /** Over somebody's shoulder: their last steps, in words, and what they said last. It keeps up while you look. */
+  function shoulder(p) {
+    const when = el('div', 'm', 'A moment…'), ol = el('ol', 'scr'), said = el('div', 'paper'); let shown = '', timer = 0;
+    ol.setAttribute('aria-label', 'The last steps'); ol.hidden = said.hidden = true;
+    const draw = j => {
+      const st = stateOf(p), run = j.steps.filter(q => q.state === 'running'), live = st === 'busy' || st === 'shell', s = Math.max(0, Math.round((now() - (run.length ? run[0].ts : 0)) / 1000));
+      when.textContent = st === 'need' ? 'Waits for you: a prompt is open in their own window.' : st === 'asks' ? 'Waits for an answer from you.' : live ? run.length && s > 20 ? `At this step for ${s < 120 ? s + ' s' : Math.round(s / 60) + ' min'}.` : 'At work.' : 'Not at work right now. The last steps were:';
+      const sig = JSON.stringify([j.steps, j.said, live]); if (sig === shown) return; shown = sig; ol.textContent = '';
+      for (const q of j.steps) { const li = el('li', q.state === 'running' && live ? 'on' : ''), t = el('span', '', q.text); t.style.color = KIND[q.kind] || '#f4f6ff'; li.append(t); if (q.state === 'failed') { const x = el('i', '', '✗'); x.title = 'This step ended with an error'; li.append(x); } const a = ago(q.ts); li.append(el('small', '', a === 'just now' ? '' : a)); ol.append(li); }
+      if (!j.steps.length) ol.append(el('li', '', 'Nothing on it yet.')); ol.hidden = false; ol.scrollTop = ol.scrollHeight;
+      said.textContent = j.said ? j.said.text : ''; said.hidden = !j.said; if (j.said) said.prepend(el('div', 'm', 'Said last, ' + ago(j.said.ts) + ':'));
+    };
+    show(p.s.label + '’s screen', when, ol, said, row(p.s.sendable && btn('Say something…', () => speak(p)), p.s.link && link('Open the session', p.s.link), el('span', 'sp'), btn('Walk on', hide, 'go')));
+    const load = async () => {
+      if (!box.open || !ol.isConnected) return;
+      try { const r = await fetch('/api/screen?sid=' + encodeURIComponent(p.sid), { cache: 'no-store' }); if (r.status === 404) { when.textContent = 'They have gone home.'; return; } if (!r.ok) throw new Error('HTTP ' + r.status); const j = await r.json(); if (ol.isConnected) draw(j); }
+      catch (e) { when.textContent = 'The screen flickers: no answer from Party Line.'; }
+      clearTimeout(timer); timer = setTimeout(load, document.hidden ? 8000 : 2000);
+    };
+    load();
+  }
+  /** The wall beside the job board: what got finished today, and by whom. */
+  function wall() {
+    const ol = el('ol'), d0 = new Date().setHours(0, 0, 0, 0), l = [...S.log.values()].filter(e => e.kind === 'post' && e.type === 'checkin' && /^done\b/i.test(e.text || '') && e.ts >= d0).sort((a, b) => b.ts - a.ts);
+    for (const e of l) { const li = el('li'), p = people.get(e.from.sid); li.append(el('b', '', p ? p.s.label : e.from.label || 'Somebody'), el('span', 'm', ', ' + ago(e.ts)), el('div', '', clip(e.text.replace(/^done\b\W*/i, ''), 400))); li.style.padding = '5px 9px'; ol.append(li); }
+    show('Finished today', l.length ? ol : el('div', 'paper', 'Nothing yet. The day is young.'), row(el('span', 'sp'), btn('Walk on', hide, 'go')));
   }
   function speak(p, text = '') {
     const t = el('textarea'), out = el('div', 'm'), r = row(); t.maxLength = 8000; t.value = text; t.placeholder = 'Message ' + p.s.label; t.setAttribute('aria-label', t.placeholder);
@@ -512,10 +547,10 @@
   }
   async function stamp() {
     if (!hold || hold.kind !== 'done') return; const id = hold.id;
-    try { const j = await move('stamp', id); hold = null; hide(); dressed = ''; dress(); note(j.ok ? 'SEEN. ' + (S.game.pile ? S.game.pile + ' to go.' : 'That was the last one.') : j.said, 2200); } catch (e) { oops(e); }
+    try { const j = await move('stamp', id); hold = null; hide(); dressed = ''; dress(); if (j.ok) SND.stamp(); note(j.ok ? 'SEEN. ' + (S.game.pile ? S.game.pile + ' to go.' : 'That was the last one.') : j.said, 2200); } catch (e) { oops(e); }
   }
   async function water(i) {
-    wet.add(i); const [x, z] = PLANTS[i]; confetti(x, 1.4, z, ['#6fb7e8', '#ffffff'], 22, 0.8); dressed = ''; dress();
+    wet.add(i); SND.water(); const [x, z] = PLANTS[i]; confetti(x, 1.4, z, ['#6fb7e8', '#ffffff'], 22, 0.8); dressed = ''; dress();
     if (wet.size < PLANTS.length) return note(PLANTS.length - wet.size + ' more to go.');
     try { const j = await move('water'); wet.clear(); hold = null; handyAt = 0; dressed = ''; dress(); note(j.said); } catch (e) { oops(e); }
   }
@@ -550,10 +585,10 @@
     const g = S.game; if (!g) return; if (g.closed) return note('Today is closed. See you tomorrow.');
     const l = g.lights, n = Object.values(l).filter(Boolean).length, line = (ok, t) => el('div', ok ? '' : 'm', (ok ? '🟢 ' : '🟠 ') + t);
     show('Close the day?', line(l.calls, l.calls ? 'Nobody waits for you.' : 'Somebody still waits for you.'), line(l.pile, l.pile ? 'You have seen everything that got finished.' : g.pile + ' finished folders are unseen.'), line(l.water, l.water ? 'The plants had water.' : 'The plants are dry.'),
-      row(btn('Not yet', hide), el('span', 'sp'), btn('Lights out: +' + n * 10, async () => { try { const j = await move('close'); hide(); if (j.ok) { party = now() + 9000; for (const p of people.values()) { confetti(p.x, 1.8, p.z); words(p, 'Good night, boss!'); } } note(j.said); } catch (e) { oops(e); } }, 'go')));
+      row(btn('Not yet', hide), el('span', 'sp'), btn('Lights out: +' + n * 10, async () => { try { const j = await move('close'); hide(); if (j.ok) { SND.light(); setTimeout(SND.good, 350); party = now() + 9000; for (const p of people.values()) { confetti(p.x, 1.8, p.z); words(p, 'Good night, boss!'); } } note(j.said); } catch (e) { oops(e); } }, 'go')));
   }
   function tune() {
-    try { const a = new (window.AudioContext || window.webkitAudioContext)(), at = a.currentTime + 0.05; [[0, 392], [1, 523], [2, 659], [3, 784], [5, 659], [6, 784], [8, 1047]].forEach(([k, f]) => { const o = a.createOscillator(), v = a.createGain(); o.type = 'square'; o.frequency.value = f; v.gain.setValueAtTime(0.03, at + k * 0.13); v.gain.exponentialRampToValueAtTime(0.0001, at + k * 0.13 + 0.16); o.connect(v).connect(a.destination); o.start(at + k * 0.13); o.stop(at + k * 0.13 + 0.18); }); setTimeout(() => a.close(), 2500); } catch (e) { /* no sound here */ }
+    if (!SND.tune()) note('The jukebox is silent: the sound is off (M).');
     party = now() + 3000;
   }
 
@@ -569,7 +604,7 @@
     you.yaw += (on('ArrowRight') - on('ArrowLeft')) * dt * 2.2;
     const n = Math.hypot(f, r); if (n < 0.08) return; const v = (keys.has('ShiftLeft') || keys.has('ShiftRight') ? 5 : 3) * dt / Math.max(1, n);
     const dx = (Math.sin(you.yaw) * f + Math.cos(you.yaw) * r) * v, dz = (-Math.cos(you.yaw) * f + Math.sin(you.yaw) * r) * v;
-    if (!blocked(you.x + dx, you.z)) you.x += dx; if (!blocked(you.x, you.z + dz)) you.z += dz; you.step += Math.hypot(dx, dz);
+    if (!blocked(you.x + dx, you.z)) you.x += dx; if (!blocked(you.x, you.z + dz)) you.z += dz; const was = you.step; you.step += Math.hypot(dx, dz); if (Math.floor(was / 0.75) !== Math.floor(you.step / 0.75)) SND.step(you.x, you.z, you.x > SR.x0 && you.z < SR.z1);
   }
   const look = (dx, dy) => { you.yaw += dx; you.pitch = Math.max(-1.35, Math.min(1.2, you.pitch - dy)); };
   function lock() { if (touch || !playing || Q.has('nolock')) return; const c = $('cv'); try { const p = c.requestPointerLock && c.requestPointerLock(); if (p && p.catch) p.catch(() => {}); } catch (e) { /* drag to look instead */ } }
@@ -583,7 +618,7 @@
     if (box.open || !playing || e.metaKey || e.ctrlKey || e.altKey) return;
     if (/^(Key[WASD]|Arrow|Shift|Space)/.test(e.code)) { keys.add(e.code); e.preventDefault(); }
     if (e.repeat) return;
-    if (e.code === 'KeyE' || e.code === 'Enter' || e.code === 'Space') { e.preventDefault(); use(); } else if (e.code === 'KeyQ') drop();
+    if (e.code === 'KeyE' || e.code === 'Enter' || e.code === 'Space') { e.preventDefault(); use(); } else if (e.code === 'KeyQ') drop(); else if (e.code === 'KeyM') note(sound() ? 'Sound on.' : 'Sound off.', 1500);
   });
   addEventListener('keyup', e => keys.delete(e.code)); addEventListener('blur', () => keys.clear());
   $('cv').addEventListener('mousemove', e => { if (locked()) look(e.movementX * 0.0023, e.movementY * 0.0023); else { mouse = [e.clientX / innerWidth, e.clientY / innerHeight]; if (drag) { drag.far += Math.abs(e.movementX) + Math.abs(e.movementY); look(-e.movementX * 0.004, -e.movementY * 0.004); } } });
@@ -597,7 +632,7 @@
   $('cv').addEventListener('touchend', lift); $('cv').addEventListener('touchcancel', lift);
   const knob = () => { const i = $('stick').firstElementChild; i.style.left = 36 + stick.x * 36 + 'px'; i.style.top = 36 + stick.y * 36 + 'px'; };
   $('act').addEventListener('click', use); $('put').addEventListener('click', drop);
-  function begin() { playing = true; $('start').hidden = true; $('cv').focus(); if (touch) { $('stick').hidden = false; } lock(); }
+  function begin() { playing = true; SND.enter(); $('start').hidden = true; $('cv').focus(); if (touch) { $('stick').hidden = false; } lock(); }
   if (matchMedia('(pointer: coarse)').matches) { touch = true; $('keys').textContent = 'The left thumb walks, the right one looks around. The round button uses what you look at.'; $('dot').hidden = false; }
   $('go').addEventListener('click', () => { round = false; begin(); });
   $('goround').addEventListener('click', () => { round = true; begin(); });
@@ -614,7 +649,7 @@
     if (!g.lights.water) { const i = [0, 1, 2].filter(k => !wet.has(k)).sort((a, b) => Math.hypot(PLANTS[a][0] - you.x, PLANTS[a][1] - you.z) - Math.hypot(PLANTS[b][0] - you.x, PLANTS[b][1] - you.z))[0]; return { x: PLANTS[i][0], z: PLANTS[i][1], text: 'the plants need water' }; }
     return null;
   }
-  function endRound() { round = false; confetti(you.x + Math.sin(you.yaw) * 1.6, 1.7, you.z - Math.cos(you.yaw) * 1.6); note('That was your round. Everybody was heard, everything is seen. The rest of the day is yours.', 7000); }
+  function endRound() { round = false; SND.good(); confetti(you.x + Math.sin(you.yaw) * 1.6, 1.7, you.z - Math.cos(you.yaw) * 1.6); note('That was your round. Everybody was heard, everything is seen. The rest of the day is yours.', 7000); }
 
   // ------------------------------------------------------------------ names over heads, hints, and the thing in your hand
   const tags = new Map();
@@ -650,11 +685,19 @@
   function frame(ts) {
     const dt = Math.min(0.13, (ts - last) / 1000 || 0.016), t = ts / 1000; last = ts; drawn++; if (keys.size || stick.x || stick.y) stirred = now();
     if (ts - skyAt > 60000) { skyAt = ts; const h = hourNow(); if (Math.abs(h - hour) > 0.2) { hour = h; set('sky', sky(h)); dressed = ''; dress(); } }
-    walk(dt); walkPeople(dt); prowl(dt);
+    walk(dt); walkPeople(dt); prowl(dt); if (playing) murmur(dt);
     if (!playing && !CALM) you.yaw = Math.sin(t * 0.12) * 0.35;
     render(t); overlay();
     schedule();
   }
+  /** What you hear without anybody doing something for you: keys around you, and the fans when you come near them. */
+  function murmur(dt) {
+    SND.listen(you.x, you.z, you.yaw); if (!SND.on) return;
+    for (const p of people.values()) if (p.sits && !p.path.length && ['busy', 'shell'].includes(stateOf(p)) && !notices(p) && Math.random() < dt * 7) SND.key(p.x, p.z);
+    const dx = Math.max(SR.x0 - you.x, 0), dz = Math.max(you.z - SR.z1, 0); SND.fans(S.racks.on ? 1 - Math.hypot(dx, dz) / 5 : 0);
+  }
+  function sound(to) { const on = SND.toggle(to); $('snd').textContent = on ? '🔊' : '🔇'; $('snd').title = (on ? 'Sound is on' : 'Sound is off') + ' (M)'; $('snd').setAttribute('aria-pressed', on); $('sndOn').checked = on; return on; }
+  $('snd').addEventListener('click', () => sound()); $('sndOn').addEventListener('change', e => sound(e.target.checked)); sound(SND.on);
   // How often a picture is drawn: 60 a second at most, while you walk or look about; 30 while others walk or something
   // flies; about 8 when all is quiet, also with you standing there; none while the page is hidden. A key, a mouse
   // movement or a finger brings it back at once (stir). A page left open must not keep a computer busy.
@@ -700,6 +743,6 @@
 
   fetch('/api/config').then(r => r.json()).then(c => { S.owner = c.owner || 'boss'; if (c.owner) document.querySelector('#start b').textContent = 'Good to see you, ' + c.owner + '.'; }).catch(() => {});
   // Test hooks, and handy in the console.
-  window.floor = { S, you, people, racks, loadRacks, drawn: () => drawn, fresh() { handyAt = 0; }, happen, stop: nextStop, onRound: () => round, meeting, chairs: CHAIRS, begin, use, drop, things, hide, holding: () => hold, target: () => target && target.text, stand(x, z, yaw = 0, pitch = 0) { Object.assign(you, { x, z, yaw, pitch }); }, face(x, y, z) { you.yaw = Math.atan2(x - you.x, -(z - you.z)); you.pitch = Math.atan2(y - 1.62, Math.hypot(x - you.x, z - you.z)); }, blocked };
+  window.floor = { S, SND, shoulder, you, people, racks, loadRacks, drawn: () => drawn, fresh() { handyAt = 0; }, happen, stop: nextStop, onRound: () => round, meeting, chairs: CHAIRS, begin, use, drop, things, hide, holding: () => hold, target: () => target && target.text, stand(x, z, yaw = 0, pitch = 0) { Object.assign(you, { x, z, yaw, pitch }); }, face(x, y, z) { you.yaw = Math.atan2(x - you.x, -(z - you.z)); you.pitch = Math.atan2(y - 1.62, Math.hypot(x - you.x, z - you.z)); }, blocked };
   poll(); requestAnimationFrame(frame);
 })();
