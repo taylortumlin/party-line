@@ -8,8 +8,11 @@
   <key>CFBundleDisplayName</key><string>Party Line Office</string>
   <key>CFBundleExecutable</key><string>PartyLineOffice</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>1.1</string>
+  <key>CFBundleShortVersionString</key><string>1.2</string>
+  <!-- build.sh stamps these two: the build number (git rev-list --count HEAD), and the exact version the
+       About panel shows (OFFICE_VERSION, which install.sh sets to the server's version; else git describe) -->
   <key>CFBundleVersion</key><string>2</string>
+  <key>PartyLineVersion</key><string>dev</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>
