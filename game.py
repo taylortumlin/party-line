@@ -148,6 +148,10 @@ class Game:
         sid = max(got, key=lambda s: (got[s][0], got[s][1]))
         return {"sid": sid, "label": self.labels.get(sid) or "", "n": got[sid][0]}
 
+    def finished_today(self):
+        today = day_of(self.clock() * 1000)
+        return sum(1 for c in self.done.values() if day_of(c["ts"]) == today)
+
     def rank(self, sid):
         w = self.work.get(sid) or {"done": 0, "helps": 0}
         i, name, _, nxt = step(RANKS, w["done"] + w["helps"])
@@ -167,7 +171,7 @@ class Game:
             return {"coins": self.coins(), "earned": e, "level": {"n": i + 1, "name": name, "from": at, "next": nxt},
                     "owned": sorted(self.mine["bought"]), "pile": len(self.pile()), "lights": self.lights(waiting),
                     "dry": now - self.mine["watered"] > DRY_AFTER_S * 1000, "closed": self.mine["closed"].get(day_of(now)),
-                    "days": len(self.mine["closed"]), "star": self.star(), "ranks": {s: self.rank(s) for s in sids}}
+                    "days": len(self.mine["closed"]), "star": self.star(), "today": self.finished_today(), "ranks": {s: self.rank(s) for s in sids}}
 
     def details(self, sids, waiting):
         with self.lock:

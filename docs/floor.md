@@ -1,0 +1,27 @@
+# The floor: the office on your own feet
+
+http://127.0.0.1:8796/floor.html, or *Walk in* (**W**) in the flat office. The same room, the same people and the same game as in [play.md](play.md), seen with your own eyes. You are the boss, and you begin behind your desk.
+
+| | Keyboard and mouse | Phone |
+|---|---|---|
+| Walk | **W A S D** or the arrows, **Shift** to hurry | left thumb |
+| Look | the mouse (after a click into the room), or drag | right thumb |
+| Use what you look at | **E** or a click | the round button |
+| Put down what you carry | **Q** | *Put down* |
+| Free the mouse | **Esc** | |
+
+## Work moves by hand
+
+- **Somebody has a hand up** and a lamp glows on the desk: a question, or a prompt in that session's own window. The arrow at the top says where. Walk over and answer. As everywhere, a prompt can only be answered in its own window, and a *Yes* counts for ordinary work.
+- **Jobs** hang on the board in the west ([PARTY_LINE_JOBS](play.md#the-job-board)). Take one down, carry the folder to somebody and put it on the desk. You see the words before they go out.
+- **Finished work** lies as a green folder on the desk of whoever did it, or in your tray when that person has left. Read it, carry it to your desk, stamp it.
+- **The phone** on your desk rings through to the first who waits, the **megaphone** reaches everybody, the **catalogue** is the shop, the **light switch** by the door closes the day.
+- Coffee, high fives, *Good work!* and the cat are for the mood. They stay in the room and send nothing.
+
+People look the same here and in the flat office. They walk in through the door, type while they work (the colour of the screen says at what), sleep when they have been idle for long, and move to the couch after two hours. A message between two of them flies across the room as a paper plane.
+
+## For whoever works on it
+
+`static/world.js` is the 3D part: coloured boxes, up to ten lights, WebGL 1, no library, drawn small and scaled up. `static/floor.js` is the room and everything in it. `static/rules.js` holds what an answer may say, for both offices. In the page's console, `floor.stand(x, z, yaw)`, `floor.face(x, y, z)`, `floor.use()` and `floor.things()` move you about; `?hr=22` sets the hour, `?nolock` leaves the mouse free, `?px=2` sets the size of a pixel.
+
+The page draws at full speed only while you walk or something moves, and not at all while it is hidden. With reduced motion nobody bobs, and people appear at their desks instead of walking there.

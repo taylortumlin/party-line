@@ -1,0 +1,564 @@
+/* The floor: the office of Party Line, walked through with your own eyes (docs/floor.md). You are the boss.
+   Things are carried by hand, and that is how work moves: a folder from the job board, put on somebody's desk, is a
+   job handed over; the folder on a desk is something finished; a ringing phone is a question to you.
+   world.js draws boxes. This file builds the room, moves you and the others, and talks to the same server as the flat
+   office. Nothing is sent to a session without a button that says so. */
+(function () {
+  'use strict';
+  const { World, Boxes, place } = window.partyWorld, RULES = window.partyRules;
+  const $ = id => document.getElementById(id), now = () => Date.now();
+  const Q = new URLSearchParams(location.search), CALM = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let TOKEN = (document.querySelector('meta[name="party-token"]') || {}).content || '';
+  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+  const clip = (s, n) => { s = String(s || '').replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
+  const ago = ms => { const m = Math.max(0, Math.round((now() - ms) / 60000)); return m < 1 ? 'just now' : m < 60 ? m + ' min ago' : m < 2880 ? Math.round(m / 60) + ' h ago' : Math.round(m / 1440) + ' days ago'; };
+
+  // ------------------------------------------------------------------ who they are: the same faces and shirts as in the flat office
+  const SKIN = ['#f3cfa6', '#e5b887', '#c98e5c', '#9a643c', '#6e4527', '#fde0c4'], HAIR = ['#2a1b0f', '#4b2e1a', '#8a4b22', '#c99a4f', '#141414', '#6f6a66', '#a33b20'];
+  const PANTS = ['#2f3140', '#3a3f55', '#4a3b32', '#2d3b36', '#44444c'];
+  const PALETTE = ['#b3001b', '#087a2a', '#1f4fa3', '#8a4b00', '#7b1fa2', '#00727a', '#a1196d', '#5e6600', '#4b3aa8', '#006d8f', '#6d4c41', '#455a64'];
+  const fnv = s => { let h = 0x811c9dc5; for (const c of s || '') { h ^= c.charCodeAt(0); h = Math.imul(h, 0x01000193) >>> 0; } return h; };
+  const baseName = l => (l || '').replace(/ \[\d+\]$/, '');
+  const shirts = new Map();
+  function assignShirts(list) {
+    shirts.clear(); const used = new Set();
+    for (const n of [...new Set(list.map(s => baseName(s.label)))].sort()) { let i = fnv(n) % PALETTE.length; for (let k = 0; k < PALETTE.length && used.has(i); k++) i = (i + 1) % PALETTE.length; used.add(i); shirts.set(n, PALETTE[i]); }
+  }
+  const dark = (c, f) => '#' + [1, 3, 5].map(i => Math.round(parseInt(c.slice(i, i + 2), 16) * (1 - f)).toString(16).padStart(2, '0')).join('');
+  const U = 0.125;   // one pixel of a person, in metres
+  /** pose: stand, walk1, walk2, sit, type, raise, sleep. Looks towards +z, feet (or chair) at y 0. */
+  function person(sid, shirt, pose) {
+    const h = fnv(sid), skin = SKIN[h % SKIN.length], hair = HAIR[(h >>> 8) % HAIR.length], pants = PANTS[(h >>> 4) % PANTS.length], style = (h >>> 14) % 7;
+    const B = new Boxes(), low = !['stand', 'walk1', 'walk2'].includes(pose), y0 = low ? 0.3 - 3 * U : 0;
+    const v = (c, r, w, n, z, d, col, g) => B.b((c - 3.5) * U, y0 + (13 - r - n) * U, z * U, w * U, n * U, d * U, col, 0, g || 0);   // column, row from the top, width, rows
+    v(1, 0, 5, 5, -2.5, 5, skin); v(1, 0, 5, 1, -2.6, 5.2, hair); v(0.9, 0, 5.2, 4, -2.7, 1.6, hair); v(0.9, 0.9, 0.6, 1.3, -1.2, 2.6, hair); v(5.5, 0.9, 0.6, 1.3, -1.2, 2.6, hair);
+    if (pose === 'sleep') { v(2, 2.4, 1, 0.3, 2.5, 0.15, dark(skin, 0.4)); v(4, 2.4, 1, 0.3, 2.5, 0.15, dark(skin, 0.4)); }
+    else { v(2, 2, 1, 1, 2.5, 0.15, '#1b1b1b'); v(4, 2, 1, 1, 2.5, 0.15, '#1b1b1b'); }
+    if (style === 1) { v(0.6, 1, 0.8, 5, -2, 3, hair); v(5.6, 1, 0.8, 5, -2, 3, hair); }
+    else if (style === 3) { v(1, -1, 1, 1, -1, 1, hair); v(3, -1.6, 1, 1.6, -1, 1, hair); v(5, -1, 1, 1, -1, 1, hair); }
+    else if (style === 4) v(2.7, -1.6, 1.6, 1.6, -1.4, 1.8, hair);
+    else if (style === 5) { v(0.5, -0.6, 6, 1, -3, 5.6, hair); v(0.5, 0, 1, 3, -2.6, 4, hair); v(5.5, 0, 1, 3, -2.6, 4, hair); }
+    else if (style === 6) { v(0.8, -0.5, 5.4, 1, -2.8, 5.4, dark(shirt, 0.3)); v(1.2, 0.3, 4.6, 0.3, 2.5, 1.6, dark(shirt, 0.3)); }
+    if ((h >>> 20) % 10 < 3) { v(1.7, 1.8, 1.6, 1.4, 2.65, 0.12, '#2a2a33'); v(3.7, 1.8, 1.6, 1.4, 2.65, 0.12, '#2a2a33'); v(2, 2.1, 1, 0.8, 2.72, 0.1, '#bfe3f2'); v(4, 2.1, 1, 0.8, 2.72, 0.1, '#bfe3f2'); }
+    if ((h >>> 24) % 7 === 0) v(1.4, 3.4, 4.2, 1.7, 1.6, 1.2, hair);
+    v(1, 5, 5, 4, -1.5, 3, shirt); v(3, 5, 1, 3.4, 1.5, 0.12, dark(shirt, 0.35));
+    const sleeve = (c, up, fwd) => {
+      if (up) { v(c, 1.4, 1, 4.6, -0.6, 1.2, shirt); v(c, 0.2, 1, 1.2, -0.6, 1.2, skin); }
+      else if (fwd) { v(c, 5.3, 1, 1.2, -0.6, 4.2, shirt); v(c, 5.3, 1, 1.2, 3.6, 1.2, skin); }
+      else { v(c, 5, 1, 3, -0.6, 1.2, shirt); v(c, 8, 1, 1, -0.6, 1.2, skin); }
+    };
+    sleeve(0, false, pose === 'type'); sleeve(6, pose === 'raise', pose === 'type');
+    if (low) { v(1.4, 9, 1.7, 1.4, -1, 4.6, pants); v(3.9, 9, 1.7, 1.4, -1, 4.6, pants); }
+    else { const a = pose === 'walk1' ? 1.3 : pose === 'walk2' ? -1.3 : 0; v(1.4, 9, 4.2, 1, -1.2, 2.4, pants); v(1.4, 10, 1.7, 2.2, -1 + a, 2, pants); v(3.9, 10, 1.7, 2.2, -1 - a, 2, pants); v(1.4, 12.2, 1.7, 0.8, -1 + a, 2.7, '#191919'); v(3.9, 12.2, 1.7, 0.8, -1 - a, 2.7, '#191919'); }
+    return B;
+  }
+
+  // ------------------------------------------------------------------ the room, in metres. North is -z, you begin in the south
+  const W = 20, D = 16, HIGH = 3.2;
+  const DESKS = []; for (const z of [3.4, 6.5, 9.6]) for (const x of [5, 8.4, 11.8, 15.2]) DESKS.push({ x, z });
+  const PLANTS = [[3, 0.8], [17, 0.8], [0.9, 14.9]], COUCH = [[18.9, 11.6], [18.9, 12.5], [18.9, 13.4]], DOOR = { x: 0.7, z: 12 };
+  const solids = [];   // [x0, z0, x1, z1]: what you can't walk through
+  const solid = (x, z, w, d) => solids.push([x, z, x + w, z + d]);
+  const walls = [];
+  function buildRoom() {
+    const B = new Boxes(), wall = '#cbc2a8', oak = '#8f6b45', top = '#b48c5c';
+    B.b(0, -0.1, 0, W, 0.1, D, '#25706b', 1); B.b(0, HIGH, 0, W, 0.1, D, '#d9d3c0');
+    B.b(-0.2, 0, -0.2, W + 0.4, HIGH, 0.2, wall, 2); B.b(-0.2, 0, D, W + 0.4, HIGH, 0.2, wall, 2); B.b(-0.2, 0, 0, 0.2, HIGH, D, wall, 2); B.b(W, 0, 0, 0.2, HIGH, D, wall, 2);
+    for (const [x, z, w, d] of [[0, 0, W, 0.05], [0, D - 0.05, W, 0.05], [0, 0, 0.05, D], [W - 0.05, 0, 0.05, D]]) { B.b(x, 0, z, w, 0.14, d, '#7d745f'); B.b(x, 0.95, z, w, 0.05, d, '#a89d7f'); }
+    for (const z of [3, 7, 11]) for (const x of [4, 9, 14]) B.b(x, HIGH - 0.05, z, 2.2, 0.05, 0.3, '#fffbe6', 0, 0.8);
+    // desks: they sit north of theirs and look at you
+    for (const { x, z } of DESKS) {
+      B.b(x - 0.85, 0.68, z - 0.38, 1.7, 0.07, 0.8, top, 3); B.b(x - 0.85, 0, z + 0.3, 1.7, 0.68, 0.06, oak, 3); B.b(x - 0.85, 0, z - 0.38, 0.06, 0.68, 0.7, oak, 3); B.b(x + 0.79, 0, z - 0.38, 0.06, 0.68, 0.7, oak, 3);
+      B.b(x - 0.72, 0.75, z - 0.12, 0.3, 0.06, 0.26, '#a9a28c'); B.b(x - 0.84, 0.81, z - 0.16, 0.56, 0.44, 0.36, '#d9d2bd'); B.b(x - 0.74, 0.9, z + 0.2, 0.36, 0.26, 0.1, '#c4bda8');
+      B.b(x - 0.16, 0.75, z - 0.26, 0.42, 0.03, 0.16, '#ece7d8'); B.b(x + 0.42, 0.75, z - 0.18, 0.34, 0.03, 0.44, '#5a5f6e');
+      B.b(x - 0.24, 0.3, z - 0.95, 0.48, 0.07, 0.46, '#33353c'); B.b(x - 0.24, 0.37, z - 0.97, 0.48, 0.6, 0.06, '#33353c'); B.b(x - 0.04, 0, z - 0.76, 0.08, 0.3, 0.08, '#8c8c94');
+      solid(x - 0.85, z - 0.38, 1.7, 0.8);
+    }
+    // your desk
+    B.b(8.5, 0.74, 12.7, 3, 0.09, 1, '#7a4a2a', 3); B.b(8.5, 0, 12.7, 3, 0.74, 0.08, '#5e3820', 3); B.b(8.5, 0, 12.7, 0.5, 0.74, 1, '#5e3820', 3); B.b(11, 0, 12.7, 0.5, 0.74, 1, '#5e3820', 3); solid(8.5, 12.7, 3, 1);
+    B.b(8.75, 0.83, 13, 0.42, 0.1, 0.34, '#b3001b'); B.b(8.7, 0.93, 13.06, 0.52, 0.09, 0.14, '#d2142c');                      // the phone
+    B.b(10.75, 0.83, 12.95, 0.5, 0.03, 0.6, '#5a5f6e'); B.b(10.75, 0.86, 12.95, 0.03, 0.08, 0.6, '#5a5f6e'); B.b(11.22, 0.86, 12.95, 0.03, 0.08, 0.6, '#5a5f6e');   // the tray
+    B.b(9.45, 0.83, 13.05, 0.34, 0.03, 0.46, '#e0c04a'); B.b(9.5, 0.86, 13.1, 0.24, 0.005, 0.1, '#c93b2e');                     // the catalogue
+    B.b(10.12, 0.83, 13.12, 0.1, 0.1, 0.2, '#d8dbe2'); B.b(10.06, 0.83, 12.9, 0.22, 0.2, 0.22, '#e23b2e'); B.b(10.09, 0.86, 12.86, 0.16, 0.14, 0.04, '#7a1610');                    // the megaphone
+    // the walls: jobs in the west, the servers in the east
+    const W0 = 0.03;
+    B.b(0, 1, 5, W0, 1.4, 3, '#6e4f2c'); B.b(0, 1.07, 5.07, W0 + 0.01, 1.26, 2.86, '#b98a52'); walls.push('jobs');
+    B.b(0, 1, 8.6, W0, 1.3, 2, '#8c8c94'); B.b(0, 1.05, 8.65, W0 + 0.01, 1.2, 1.9, '#f4f6f4');
+    B.b(0, 0, DOOR.z - 0.6, W0, 2.2, 1.2, '#6b4429', 3); B.b(0, 0.05, DOOR.z - 0.52, W0 + 0.02, 2.05, 1.04, '#8a5a3a', 3); B.b(0.05, 1, DOOR.z + 0.35, 0.05, 0.06, 0.08, '#e6c35c'); B.b(0.02, 0, DOOR.z - 0.6, 1.1, 0.015, 1.2, '#4b3a2a');
+    B.b(0, 1.2, 13, W0, 0.24, 0.16, '#f4f1e4'); B.b(W0, 1.28, 13.05, 0.03, 0.08, 0.06, '#c93b2e');                              // the light switch
+    B.b(18.9, 0, 2.2, 1.1, 2.3, 1.6, '#26272c'); for (let i = 0; i < 6; i++) B.b(18.86, 0.25 + i * 0.33, 2.3, 0.05, 0.22, 1.4, '#3a3c44'); solid(18.9, 2.2, 1.1, 1.6);
+    B.b(18.8, 0, 6.8, 1.2, 0.9, 1.7, '#efeadb'); B.b(18.8, 0.9, 6.8, 1.2, 0.05, 1.7, '#7d745f', 3); B.b(19.2, 0.95, 7, 0.5, 0.55, 0.5, '#2b2d3a'); B.b(19.14, 1.02, 7.1, 0.1, 0.1, 0.3, '#8c8c94'); solid(18.8, 6.8, 1.2, 1.7);
+    for (let i = 0; i < 3; i++) B.b(19.15, 0.95, 7.75 + i * 0.2, 0.12, 0.13, 0.12, ['#f4f1e4', '#6fb7e8', '#e8892e'][i]);
+    B.b(18.6, 0, 11, 1.1, 0.42, 3, '#6f3d3b'); B.b(19.55, 0, 11, 0.4, 0.95, 3, '#8f5450'); B.b(18.6, 0, 10.8, 1.3, 0.6, 0.22, '#8f5450'); B.b(18.6, 0, 14, 1.3, 0.6, 0.22, '#8f5450'); solid(18.6, 10.8, 1.4, 3.4);
+    B.b(17.1, 0, 12, 0.7, 0.36, 1.1, oak, 3); solid(17.1, 12, 0.7, 1.1);
+    for (const [x, z] of PLANTS) { B.b(x - 0.2, 0, z - 0.2, 0.4, 0.42, 0.4, '#b8683e'); solid(x - 0.2, z - 0.2, 0.4, 0.4); }
+    return B;
+  }
+  const leaves = dry => { const B = new Boxes(), g = dry ? ['#8a7a3c', '#a08a4a'] : ['#1e7a3a', '#63c46a']; for (const [x, z] of PLANTS) { B.b(x - 0.06, 0.42, z - 0.06, 0.12, dry ? 0.25 : 0.5, 0.12, g[0]); for (let i = 0; i < 7; i++) { const a = i * 0.9, r = 0.14 + (i % 3) * 0.07; B.b(x + Math.cos(a) * r - 0.12, (dry ? 0.5 : 0.75) + (i % 4) * (dry ? 0.06 : 0.15), z + Math.sin(a) * r - 0.12, 0.24, 0.16, 0.24, g[i % 2]); } } return B; };
+  function sky(hr) {
+    const mixc = (a, b, f) => '#' + [1, 3, 5].map(i => Math.round(parseInt(a.slice(i, i + 2), 16) * (1 - f) + parseInt(b.slice(i, i + 2), 16) * f).toString(16).padStart(2, '0')).join('');
+    const night = hr < 6 || hr >= 19.5, dusk = !night && (hr < 8 || hr > 17), [t, b] = night ? ['#141a3a', '#2a3260'] : dusk ? ['#5a7ab8', '#f2b27a'] : ['#5aa6e8', '#cfe9fb'], B = new Boxes();
+    for (const x0 of [3.8, 11.2]) {
+      B.b(x0 - 0.1, 0.95, 0, 5.2, 1.95, 0.04, '#efeadb');
+      for (let i = 0; i < 8; i++) B.b(x0, 1.05 + i * 0.22, 0.02, 5, 0.22, 0.03, mixc(b, t, i / 7), 0, 1);
+      for (let i = 0; i < 20; i++) { const h = fnv(x0 + 'h' + i), y = 0.15 + (h % 9) * 0.07; B.b(x0 + i * 0.25, 1.05, 0.03, 0.25, y, 0.025, night ? '#1b2142' : mixc('#7b8aa8', b, 0.25), 0, 1); if (night && h % 3) B.b(x0 + i * 0.25 + 0.08, 1.1 + (h >>> 4) % 4 * 0.05, 0.04, 0.06, 0.05, 0.02, '#ffd86b', 0, 1); }
+      for (const x of [1.62, 3.32]) B.b(x0 + x, 1.05, 0.04, 0.06, 1.76, 0.04, '#efeadb'); B.b(x0 - 0.2, 0.93, 0, 5.4, 0.08, 0.22, '#e2dccb');
+    }
+    return B;
+  }
+  // what the shop delivered
+  const GOODS = {
+    rug: B => { B.b(1.1, 0, 11.5, 7.2, 0.02, 1, '#9c2f33'); B.b(1.1, 0, 11.56, 7.2, 0.025, 0.07, '#e6c35c'); B.b(1.1, 0, 12.37, 7.2, 0.025, 0.07, '#e6c35c'); },
+    poster: B => { B.b(9.4, 1.2, 0, 1.1, 1.4, 0.04, '#1c1d22'); B.b(9.46, 1.26, 0.02, 0.98, 1.28, 0.03, '#7fb2d8'); B.b(9.46, 2.2, 0.04, 0.98, 0.07, 0.03, '#6e4f2c'); B.b(9.78, 1.75, 0.05, 0.34, 0.42, 0.04, '#d9822b'); B.b(9.84, 1.4, 0.05, 0.22, 0.36, 0.04, '#d9822b'); B.b(9.85, 1.95, 0.08, 0.05, 0.05, 0.02, '#1b1b1b'); B.b(10, 1.95, 0.08, 0.05, 0.05, 0.02, '#1b1b1b'); },
+    lava: B => { B.b(4.1, 1.01, 0.06, 0.14, 0.1, 0.14, '#8c8c94'); B.b(4.1, 1.11, 0.06, 0.14, 0.32, 0.14, '#ff7a3c', 0, 0.9); B.b(4.12, 1.43, 0.08, 0.1, 0.05, 0.1, '#8c8c94'); },
+    lights: B => { const c = ['#ff4d6d', '#ffd23f', '#4dff7a', '#4db8ff', '#c77dff']; for (let i = 0; i < 38; i++) B.b(0.4 + i * 0.52, 2.86 - Math.abs((i % 8) - 4) * 0.03, 0.05, 0.09, 0.12, 0.09, c[i % 5], 0, 1); for (let i = 0; i < 28; i++) B.b(W - 0.14, 2.86 - Math.abs((i % 8) - 4) * 0.03, 0.5 + i * 0.54, 0.09, 0.12, 0.09, c[i % 5], 0, 1); },
+    fish: B => { B.b(17.9, 0, 5, 0.5, 0.7, 1.2, '#5e3820', 3); B.b(17.9, 0.7, 5, 0.5, 0.7, 1.2, '#3b8fc4', 0, 0.55); B.b(17.88, 1.38, 4.98, 0.54, 0.05, 1.24, '#1c1d22'); for (const [i, k] of ['#ff9a3c', '#ffd23f', '#ff4d6d'].entries()) B.b(17.87, 0.85 + i * 0.16, 5.15 + i * 0.3, 0.02, 0.07, 0.16, k, 0, 1); },
+    neon: B => { B.b(0, 2.5, 5.6, 0.05, 0.5, 1.8, '#2a2230'); ['xxx.xxx.xxx.x..x', 'x.x.x.x.x...xx.x', 'x.x.xxx.xx..x.xx', 'x.x.x...x...x..x', 'xxx.x...xxx.x..x'].forEach((r, j) => [...r].forEach((ch, i) => { if (ch === 'x') B.b(0.05, 2.85 - j * 0.07, 7.28 - i * 0.1, 0.02, 0.07, 0.1, '#ff5fa2', 0, 1); })); },
+    juke: B => { B.b(16.6, 0, 14.9, 1, 1.5, 0.7, '#6e4f2c', 3); for (const [i, k] of ['#ff4d6d', '#ffd23f', '#4dff7a', '#4db8ff'].entries()) B.b(16.55 + i * 0.05, 0.3 + i * 0.03, 14.87 - i * 0.004, 1.1 - i * 0.1, 1.15 - i * 0.06, 0.03, k, 0, 0.9); B.b(16.8, 0.4, 14.83, 0.6, 0.85, 0.05, '#3a2416'); B.b(16.85, 1, 14.81, 0.5, 0.2, 0.03, '#fff0a8', 0, 0.9); },
+    disco: B => { B.b(9.97, 2.9, 7.97, 0.06, 0.3, 0.06, '#8c8c94'); for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) for (let k = 0; k < 4; k++) if ([i, j, k].filter(q => q === 0 || q === 3).length < 3) B.b(9.76 + i * 0.12, 2.42 + j * 0.12, 7.76 + k * 0.12, 0.115, 0.115, 0.115, ['#dfe6ee', '#9aa6b8', '#c3ccd8'][(i + j + k) % 3], 0, 0.4); },
+    trophy: B => { B.b(9.2, 1.5, D - 0.3, 1.6, 0.05, 0.3, '#6e4f2c', 3); B.b(9.7, 1.55, D - 0.28, 0.6, 0.2, 0.2, '#e6c35c', 0, 0.3); B.b(9.55, 1.75, D - 0.26, 0.9, 0.12, 0.16, '#ffe08a', 0, 0.3); },
+  };
+  const GOODS_SOLID = { fish: [17.9, 5, 0.5, 1.2], juke: [16.6, 14.9, 1, 0.7] };
+
+  // ------------------------------------------------------------------ state
+  const S = { rev: 0, boot: '', loaded: false, okAt: 0, sessions: [], needs: [], asks: [], game: null, full: null, owner: 'boss', version: '' };
+  const you = { x: 10, z: 14.9, yaw: 0, pitch: -0.08, step: 0, fast: 0 };
+  let hold = null;                 // what you carry: {kind: 'job'|'done'|'mug'|'can'|'cat', …}
+  let playing = false, target = null, closing = 0, party = 0;
+  const people = new Map(), bits = [], planes = [], wet = new Set();
+  const cat = { x: 4, z: 12, yaw: 1, held: false, next: 0, to: null };
+  const guard = () => S.guard && S.guard.on && S.guard.ok ? ((S.guard.findings || []).some(f => f.sev === 'critical') ? '#e23b2e' : (S.guard.findings || []).some(f => f.sev === 'warning') ? '#ffb000' : '#4dff7a') : '#33353c';
+
+  let world;
+  try { world = new World($('cv')); } catch (e) { $('news').textContent = 'The walk-in office can’t start here: ' + e.message; $('go').disabled = true; return; }
+  const M = {}, set = (k, boxes) => { world.drop(M[k]); M[k] = world.mesh(boxes); };
+  const hourNow = () => { const d = new Date(); return Q.has('hr') ? +Q.get('hr') : d.getHours() + d.getMinutes() / 60; };
+  let hour = hourNow();
+  set('room', buildRoom()); set('leaves', leaves(false)); set('sky', sky(hour));
+  { const c = (o, d, sit) => { const B = new Boxes(); B.b(-0.09, sit ? 0 : 0.1, -0.2, 0.18, 0.16, 0.4, o); B.b(-0.11, sit ? 0.14 : 0.2, 0.14, 0.22, 0.2, 0.2, o); B.b(-0.1, sit ? 0.34 : 0.4, 0.2, 0.06, 0.07, 0.05, o); B.b(0.04, sit ? 0.34 : 0.4, 0.2, 0.06, 0.07, 0.05, o); B.b(-0.07, sit ? 0.24 : 0.3, 0.34, 0.04, 0.04, 0.01, '#1b1b1b'); B.b(0.03, sit ? 0.24 : 0.3, 0.34, 0.04, 0.04, 0.01, '#1b1b1b'); B.b(-0.03, sit ? 0.05 : 0.22, -0.4, 0.06, 0.06, 0.22, d); if (!sit) for (const [x, z] of [[-0.08, -0.17], [0.03, -0.17], [-0.08, 0.1], [0.03, 0.1]]) B.b(x, 0, z, 0.05, 0.12, 0.05, d); return B; };
+    set('cat', c('#d9822b', '#a85a1a')); set('catsit', c('#d9822b', '#a85a1a', true)); set('kitten', c('#26262e', '#1a1a20', true)); }
+  const folder = (B, x, y, z, c) => { B.b(x, y, z, 0.3, 0.025, 0.4, c); B.b(x + 0.02, y + 0.025, z + 0.02, 0.26, 0.008, 0.36, '#fffdf2'); return B; };
+  set('folder', folder(new Boxes(), -0.15, 0, -0.2, '#d9b45c')); set('green', folder(new Boxes(), -0.15, 0, -0.2, '#5fae6a'));
+  set('mug', new Boxes().b(-0.05, 0, -0.05, 0.1, 0.12, 0.1, '#f4f1e4').b(-0.04, 0.115, -0.04, 0.08, 0.01, 0.08, '#4b2e1a').b(0.05, 0.03, -0.015, 0.03, 0.06, 0.03, '#f4f1e4'));
+  set('can', new Boxes().b(-0.09, 0, -0.12, 0.18, 0.2, 0.24, '#4a8fc4').b(-0.02, 0.1, -0.34, 0.04, 0.04, 0.24, '#4a8fc4').b(-0.05, 0.13, -0.4, 0.1, 0.06, 0.07, '#6fb7e8').b(-0.02, 0.2, -0.05, 0.04, 0.09, 0.16, '#33607f'));
+  set('plane', new Boxes().b(-0.16, 0, -0.14, 0.32, 0.01, 0.28, '#ffffff', 0, 0.7).b(-0.01, 0, -0.18, 0.02, 0.07, 0.36, '#dfe6ee', 0, 0.7));
+  for (const c of ['#ff4d6d', '#ffd23f', '#4dff7a', '#4db8ff', '#c77dff', '#6fb7e8', '#ffffff']) set('bit' + c, new Boxes().b(-0.025, -0.025, -0.025, 0.05, 0.05, 0.05, c, 0, 0.9));
+
+  // ------------------------------------------------------------------ the server: the same few calls as the flat office
+  async function post(path, body) {
+    for (let i = 0; i < 2; i++) {
+      const r = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Party-Token': TOKEN }, body: JSON.stringify(body) });
+      const j = await r.json().catch(() => ({}));
+      if (r.status === 403 && /token/.test(j.error || '') && i === 0) { const t = /name="party-token" content="([^"]+)"/.exec(await (await fetch('/floor.html', { cache: 'no-store' })).text()); if (t) TOKEN = t[1]; continue; }
+      if (!r.ok) throw new Error(j.error || 'HTTP ' + r.status);
+      return j;
+    }
+    throw new Error('reload the page');
+  }
+  async function move(op, arg) { const j = await post('/api/game', { op, arg: arg || '' }); S.game = S.full = j.game; dress(); return j; }
+  async function full() { const r = await fetch('/api/game', { cache: 'no-store' }); if (!r.ok) throw new Error('HTTP ' + r.status); S.game = S.full = await r.json(); return S.full; }
+  async function tell(list, text) {
+    const j = await post('/api/send', { text, targets: list.map(p => p.s.pid) }), bad = (j.targets || []).filter(t => t.status === 'failed');
+    if (!(j.targets || []).length || bad.length === j.targets.length) throw new Error((bad[0] && bad[0].error) || j.error || 'not delivered');
+    return bad;
+  }
+  async function poll() {
+    try {
+      const r = await fetch('/api/poll?since=' + S.rev, { cache: 'no-store', signal: AbortSignal.timeout ? AbortSignal.timeout(15000) : undefined });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      const j = await r.json();
+      if (S.loaded && (j.boot !== S.boot || j.rev < S.rev)) { S.boot = j.boot; S.rev = 0; S.resync = S.okAt; setTimeout(poll, 0); return; }
+      if (S.version && j.version !== S.version && !box.open && !hold) { location.reload(); return; }
+      const first = !S.loaded, since = S.resync || S.okAt; S.resync = 0;
+      Object.assign(S, { boot: j.boot, version: j.version, rev: j.rev, okAt: now(), sessions: j.sessions || [], needs: j.needs || [], asks: j.asks || [], guard: j.guard, loaded: true });
+      if (j.game) S.game = Object.assign({}, S.full || {}, j.game);
+      staff(first); dress();
+      if (!first) for (const ev of j.events || []) if (ev.ts > since - 1500) happen(ev);
+      $('lost').hidden = true;
+      if (first) full().then(dress).catch(() => {});
+      if (first) $('news').textContent = news();
+    } catch (e) { if (now() - S.okAt > 10000) $('lost').hidden = false; }
+    clearTimeout(poll.t); poll.t = setTimeout(poll, document.hidden ? 6000 : 2000);
+  }
+  function news() {
+    const c = S.asks.length + S.needs.length, n = S.sessions.length, p = S.game ? S.game.pile : 0;
+    return `${n} ${n === 1 ? 'person is' : 'people are'} in. ` + (c ? `${c} ${c === 1 ? 'wants' : 'want'} a word with you. ` : 'Nobody needs you right now. ') + (p ? `${p} finished ${p === 1 ? 'folder waits' : 'folders wait'} for a look.` : '');
+  }
+
+  // ------------------------------------------------------------------ the people: who sits where, and how they get there
+  const SEATS = 'plFloor.seats'; let seats = {}; try { seats = JSON.parse(localStorage.getItem(SEATS) || '{}') || {}; } catch (e) { /* private mode */ }
+  const stateOf = p => S.needs.some(n => n.sid === p.sid) || p.s.status === 'waiting' ? 'need' : S.asks.some(a => a.sid === p.sid) ? 'asks' : p.s.status === 'busy' ? 'busy' : p.s.status === 'shell' ? 'shell' : 'idle';
+  function spotFor(p) {
+    if (p.couch >= 0) return { x: COUCH[p.couch][0], z: COUCH[p.couch][1], yaw: -Math.PI / 2, y: 0.16 };
+    if (p.desk >= 0) return { x: DESKS[p.desk].x, z: DESKS[p.desk].z - 0.68, yaw: 0, y: 0 };
+    return { x: 16.6 - (fnv(p.sid) % 5) * 0.8, z: 10.9, yaw: Math.PI, y: 0, stand: true };
+  }
+  function staff(first) {
+    assignShirts(S.sessions);
+    const here = new Set(S.sessions.map(s => s.sid));
+    for (const s of S.sessions) {
+      let p = people.get(s.sid);
+      if (!p) { people.set(s.sid, p = { sid: s.sid, desk: -1, couch: -1, x: DOOR.x, z: DOOR.z, y: 0, yaw: Math.PI / 2, path: [], meshes: {}, step: 0, words: null }); p.fresh = first; }
+      p.s = s; p.leaving = false;
+      const shirt = shirts.get(baseName(s.label)); if (shirt !== p.shirt) { p.shirt = shirt; for (const m of Object.values(p.meshes)) world.drop(m); p.meshes = {}; }
+      const rest = s.status === 'idle' && now() - (s.updatedAt || now()) > 7200000 && stateOf(p) === 'idle', was = p.couch + ':' + p.desk;
+      const others = [...people.values()].filter(o => o !== p && !o.leaving);
+      if (!rest) p.couch = -1; else if (p.couch < 0) p.couch = [0, 1, 2].find(i => !others.some(o => o.couch === i)) ?? -1;
+      if (p.couch >= 0) p.desk = -1;
+      else if (p.desk < 0) {
+        const free = i => i >= 0 && i < DESKS.length && !others.some(o => o.desk === i);
+        p.desk = free(seats[s.sid]) ? seats[s.sid] : [4, 5, 6, 7, 8, 9, 10, 11, 0, 1, 2, 3].find(free) ?? -1;
+        if (p.desk >= 0) { seats[s.sid] = p.desk; try { localStorage.setItem(SEATS, JSON.stringify(seats)); } catch (e) { /* fine */ } }
+      }
+      if (was !== p.couch + ':' + p.desk || p.fresh) go(p, spotFor(p), p.fresh || CALM);
+      p.fresh = false;
+    }
+    for (const p of people.values()) if (!here.has(p.sid) && !p.leaving) { p.leaving = true; delete seats[p.sid]; if (CALM) people.delete(p.sid); else go(p, { x: DOOR.x - 0.4, z: DOOR.z, yaw: -Math.PI / 2, y: 0, stand: true, out: true }); }
+  }
+  /** Along the aisles: out of the row, down the west or east side of it, and in again. */
+  function go(p, to, atOnce) {
+    p.goal = to;
+    if (atOnce) { Object.assign(p, { x: to.x, z: to.z, y: to.y || 0, yaw: to.yaw, path: [], sits: !to.stand }); return; }
+    const lane = z => z < 2 ? 2 : z < 5 ? 2.05 : z < 8.2 ? 5.15 : z < 11 ? 8.25 : 11.2, a = p.sits && p.desk !== undefined ? lane(p.z) : p.z, b = to.stand ? to.z : to.x > 18 ? to.z : lane(to.z);
+    const side = (p.x + to.x) / 2 < 10 ? 3.4 : 17;
+    p.path = [[p.x, a], ...(Math.abs(a - b) > 0.6 ? [[side, a], [side, b]] : []), [to.x > 18 ? 18.2 : to.x, b], [to.x, to.z]]; p.sits = false; p.y = 0;
+  }
+  function walkPeople(dt) {
+    for (const p of [...people.values()]) {
+      let left = dt * 1.9;
+      while (p.path.length && left > 0) {
+        const [x, z] = p.path[0], dx = x - p.x, dz = z - p.z, d = Math.hypot(dx, dz);
+        if (d < 0.02) { p.path.shift(); continue; }
+        const k = Math.min(1, left / d); p.x += dx * k; p.z += dz * k; p.step += d * k; left -= d * k; p.yaw = Math.atan2(dx, dz);
+      }
+      if (!p.path.length && !p.sits && p.goal) { if (p.goal.out) { for (const m of Object.values(p.meshes)) world.drop(m); people.delete(p.sid); continue; } p.x = p.goal.x; p.z = p.goal.z; p.y = p.goal.y || 0; p.yaw = p.goal.yaw; p.sits = !p.goal.stand; if (!p.sits) p.goal = null; }
+      // somebody who wants you, or whom you stand next to, turns to you
+      if (!p.path.length) { const d = Math.hypot(you.x - p.x, you.z - p.z), want = d < 2.6 && playing ? Math.atan2(you.x - p.x, you.z - p.z) : (p.goal || spotFor(p)).yaw; let t = want - p.yaw; t = Math.atan2(Math.sin(t), Math.cos(t)); p.yaw += t * Math.min(1, dt * 6); }
+    }
+  }
+  function poseOf(p, t) {
+    if (p.path.length) return Math.floor(p.step * 3) % 2 ? 'walk1' : 'walk2';
+    if (!p.sits) return 'stand';
+    const st = stateOf(p), close = Math.hypot(you.x - p.x, you.z - p.z) < 2.6;
+    if (p.five > now()) return 'raise';
+    if (st === 'need' || st === 'asks') return CALM || t % 2.4 < 1.5 ? 'raise' : 'sit';
+    if ((st === 'busy' || st === 'shell') && !close) return 'type';
+    return st === 'idle' && now() - (p.s.updatedAt || now()) > 2700000 && !close ? 'sleep' : 'sit';
+  }
+
+  // ------------------------------------------------------------------ what happens in the room
+  function happen(ev) {
+    const from = ev.from && people.get(ev.from.sid);
+    if (ev.kind === 'peer' && from) for (const t of ev.to || []) { const b = people.get(t.sid); if (b && b !== from) planes.push({ a: from, b, t: now() }); }
+    if (from && ev.kind === 'peer') words(from, clip(ev.text, 90));
+    if (from && ev.kind === 'post' && ev.type === 'checkin') { words(from, clip(ev.text, 110)); if (/^done\b/i.test(ev.text || '')) { confetti(from.x, 1.8, from.z); full().then(dress).catch(() => {}); } }
+    if (from && ev.kind === 'reply' && (ev.text || '').trim()) words(from, clip(ev.text, 160), 12000);
+  }
+  const words = (p, text, ms = 7000) => { p.words = { text, until: now() + ms }; };
+  function confetti(x, y, z, colours = ['#ff4d6d', '#ffd23f', '#4dff7a', '#4db8ff', '#c77dff'], n = 36, v = 2.2) { if (CALM) return; for (let i = 0; i < n; i++) bits.push({ x, y, z, vx: (Math.random() - 0.5) * v, vy: 1 + Math.random() * v, vz: (Math.random() - 0.5) * v, c: colours[i % colours.length], t: now() + 1600 }); }
+  let dressed = '';
+  /** Everything that changes now and then: folders, papers on the board, screens, lamps, what the shop brought. */
+  function dress() {
+    const g = S.game, sig = JSON.stringify([g && g.owned, g && g.dry, wet.size, S.full && S.full.cards.map(c => c.id), hold && hold.id, g && g.today, S.full && S.full.jobs && S.full.jobs.list.length, [...people.values()].map(p => [p.desk, stateOf(p), (p.s.activity || {}).kind]), guard(), S.game && S.game.closed && 1, hour | 0]);
+    if (sig === dressed) return; dressed = sig;
+    const B = new Boxes(), G = new Boxes(), D2 = new Boxes(), t = trays();
+    for (const [i, d] of DESKS.entries()) {
+      const p = [...people.values()].find(o => o.desk === i && !o.leaving), st = p ? stateOf(p) : 'off', act = p && (p.s.activity || {}).kind;
+      const c = st === 'need' ? '#e23b2e' : st === 'asks' ? '#ffb000' : st === 'busy' || st === 'shell' ? ({ edit: '#4db8ff', shell: '#ffa63a', agent: '#c77dff', read: '#5fe3e3', web: '#5fe3e3', tool: '#5fe3e3' })[act] || '#f4f6ff' : '#10141c';
+      B.b(d.x - 0.79, 0.87, d.z - 0.175, 0.46, 0.32, 0.02, c === '#10141c' ? c : dark(c, 0.72), 0, 1);
+      if (c !== '#10141c') for (let r = 0; r < 5; r++) B.b(d.x - 0.42 - 0.05 - (fnv(i + 'l' + r) % 5) * 0.045, 1.12 - r * 0.055, d.z - 0.182, 0.08 + (fnv(i + 'w' + r) % 4) * 0.03, 0.025, 0.01, c, 0, 1);
+      if (p) B.b(d.x - 0.62, 1.25, d.z - 0.03, 0.12, 0.07, 0.12, st === 'idle' ? '#5a5f6e' : st === 'busy' ? '#4dff7a' : c, 0, st === 'idle' ? 0 : 1);
+    }
+    for (const [k, list] of t) list.forEach((c, i) => { const [x, z] = k === 'you' ? [10.85, 13.02] : [DESKS[k].x + 0.44, DESKS[k].z - 0.16]; folder(B, x + (i % 2) * 0.02, (k === 'you' ? 0.87 : 0.79) + i * 0.036, z, '#5fae6a'); });
+    const jobs = S.full && S.full.jobs && S.full.jobs.on ? S.full.jobs.list : [];
+    jobs.slice(0, 40).forEach((j, i) => { const c = j.state === 'yours' ? '#ff9a8a' : ['#f7e36b', '#ffffff', '#bfe3f2'][i % 3]; B.b(0.045, 2.02 - Math.floor(i / 10) * 0.3, 7.62 - (i % 10) * 0.275, 0.008, 0.22, 0.2, c, 0, 0.35); B.b(0.05, 2.21 - Math.floor(i / 10) * 0.3, 7.71 - (i % 10) * 0.275, 0.015, 0.03, 0.03, '#c93b2e'); });
+    const n = Math.min(25, doneToday()); for (let i = 0; i < n; i++) B.b(0.045, 1.95 - Math.floor(i / 10) * 0.3, 10.35 - (i % 10) * 0.16, 0.006, 0.2, 0.03, i % 5 === 4 ? '#c93b2e' : '#1b1b1b');
+    B.b(19.2, 2.3, 2.85, 0.3, 0.16, 0.3, guard(), 0, 0.9); for (let i = 0; i < 6; i++) for (let k = 0; k < 3; k++) B.b(18.85, 0.33 + i * 0.33, 2.45 + k * 0.14, 0.02, 0.05, 0.05, fnv(i + 'k' + k) % 4 ? '#4dff7a' : '#1f5130', 0, 1);
+    set('stuff', B);
+    set('leaves', leaves(g && g.dry && wet.size < PLANTS.length));
+    for (const k of (g && g.owned) || []) if (GOODS[k]) { GOODS[k](G); if (GOODS_SOLID[k] && !GOODS_SOLID[k].in) { solid(...GOODS_SOLID[k]); GOODS_SOLID[k].in = true; } }
+    set('goods', G);
+    if (g) $('money').textContent = '🪙 ' + g.coins.toLocaleString() + ' · ' + g.level.name;
+  }
+  const doneToday = () => (S.game && S.game.today) || 0;
+  /** Finished folders lie on the desk of whoever did it, or on yours when that person has left. */
+  function trays() {
+    const out = new Map();
+    for (const c of (S.full && S.full.cards) || []) { if (hold && hold.id === c.id) continue; const p = people.get(c.sid), k = p && p.desk >= 0 && !p.leaving ? p.desk : 'you'; if (!out.has(k)) out.set(k, []); out.get(k).push(c); }
+    return out;
+  }
+
+  // ------------------------------------------------------------------ what you can do: things, where they are, and what E does with them
+  function things() {
+    const out = [], add = (x, y, z, r, text, use, reach) => out.push({ x, y, z, r, text, use, reach: reach || 2.4 });
+    const calls = S.asks.length + S.needs.length, g = S.game;
+    for (const p of people.values()) {
+      if (p.leaving) continue;
+      const name = p.s.label, st = stateOf(p);
+      const what = hold && hold.kind === 'job' ? 'Give ' + hold.job.id + ' to ' + name : hold && hold.kind === 'mug' ? 'Bring ' + name + ' a coffee' : hold && hold.kind === 'cat' ? 'Show ' + name + ' the cat' : (st === 'need' || st === 'asks' ? name + ' wants a word' : 'Talk to ' + name);
+      add(p.x, p.sits ? 1.2 : 1.35, p.z, 0.5, what, () => meet(p), 2.7);
+    }
+    for (const [k, list] of trays()) if (!hold) { const [x, y, z] = k === 'you' ? [11, 0.95, 13.2] : [DESKS[k].x + 0.6, 0.85, DESKS[k].z + 0.04]; add(x, y, z, 0.24, `Pick up what is finished (${list.length})`, () => take({ kind: 'done', id: list[list.length - 1].id, card: list[list.length - 1] })); }
+    if (hold && hold.kind === 'done') add(11, 0.95, 13.2, 0.4, 'Stamp it: seen', stamp, 2.8);
+    add(8.95, 0.95, 13.15, 0.3, calls ? `Pick up the phone: ${calls} waiting` : 'The phone is quiet', phone);
+    if (!hold) add(9.62, 0.9, 13.28, 0.24, 'Open the shop catalogue', shop);
+    if (!hold) add(10.17, 0.93, 13.05, 0.22, 'Take the megaphone: talk to everybody', () => talkAll());
+    if (S.full && S.full.jobs && S.full.jobs.on) add(0.05, 1.7, 6.5, 1.15, hold && hold.kind === 'job' ? 'Pin the folder back' : `The job board (${S.full.jobs.list.length})`, jobs, 3);
+    if (!hold) add(19.2, 1.2, 7.5, 0.55, 'Take a cup of coffee', () => take({ kind: 'mug' }));
+    if (hold && hold.kind === 'mug') add(19.2, 1.2, 7.5, 0.55, 'Put the cup back', drop);
+    PLANTS.forEach(([x, z], i) => { if (g && g.lights.water) return; if (hold && hold.kind === 'can') { if (!wet.has(i)) add(x, 0.8, z, 0.45, 'Water it', () => water(i)); } else if (!hold) add(x, 0.8, z, 0.45, 'Take the watering can', () => take({ kind: 'can' })); });
+    if (!cat.held && !hold) add(cat.x, 0.25, cat.z, 0.35, 'Pick up the cat', () => { cat.held = true; take({ kind: 'cat' }); });
+    add(19, 1.3, 3, 0.8, 'The servers: who works on what', rack);
+    add(0.05, 1.3, 13.08, 0.24, g && g.closed ? 'The day is closed' : 'Lights out: close the day', closeDay);
+    if (g && (g.owned || []).includes('juke')) add(17.1, 0.9, 14.9, 0.5, 'Play a tune', tune);
+    if (!hold && ((g && g.owned) || []).includes('fish')) add(17.9, 1, 5.6, 0.5, 'Tap the glass', () => note('Three fish look at you. They have no questions.'));
+    return out;
+  }
+  /** The thing you look at (or point at): nearest to the line of sight, and near enough to touch. */
+  function aim(dir) {
+    let best = null, bs = 1;
+    const ex = you.x, ey = eyeY(), ez = you.z;
+    for (const t of things()) {
+      const dx = t.x - ex, dy = t.y - ey, dz = t.z - ez, d = Math.hypot(dx, dy, dz); if (Math.hypot(dx, dz) > t.reach) continue;
+      const along = (dx * dir[0] + dy * dir[1] + dz * dir[2]); if (along <= 0) continue;
+      const off = Math.sqrt(Math.max(0, d * d - along * along)) / t.r; if (off < bs) { bs = off; best = t; }
+    }
+    return best;
+  }
+  const NAMES = { mug: 'A cup of coffee', can: 'The watering can', cat: 'The cat' };
+  function take(h) { hold = h; dressed = ''; dress(); if (h.kind === 'done') readCard(); }
+  function drop() {
+    if (!hold) return;
+    if (hold.kind === 'cat') { cat.held = false; cat.x = you.x + Math.sin(you.yaw) * 0.8; cat.z = you.z - Math.cos(you.yaw) * 0.8; if (blocked(cat.x, cat.z, 0.2)) { cat.x = you.x; cat.z = you.z; } cat.next = now() + 9000; }
+    hold = null; dressed = ''; dress();
+  }
+  let noteT = 0;
+  function note(text, ms = 3600) { $('say').textContent = text; $('say').hidden = false; clearTimeout(noteT); noteT = setTimeout(() => { $('say').hidden = true; }, ms); }
+  const oops = e => note('That did not work: ' + e.message, 6000);
+
+  // ------------------------------------------------------------------ the window for words
+  const box = { open: false, busy: false };
+  function show(title, ...nodes) {
+    $('boxT').textContent = title; const i = $('boxIn'); i.textContent = ''; i.append(...nodes.filter(Boolean)); i.scrollTop = 0;
+    $('box').hidden = false; box.open = true; $('hint').textContent = ''; $('hint')._t = ''; box.busy = false; keys.clear(); if (document.pointerLockElement) document.exitPointerLock();
+    const f = i.querySelector('.go:not(:disabled)') || i.querySelector('textarea,button') || $('boxX'); f.focus({ preventScroll: true });
+  }
+  function hide() { if (!box.open) return; $('box').hidden = true; box.open = false; if (hold && hold.kind === 'done') note('Stamp it at your desk, or press Q to put it back.'); $('cv').focus(); lock(); }
+  $('boxX').addEventListener('click', hide);
+  const btn = (text, fn, cls) => { const b = el('button', cls || '', text); b.type = 'button'; b.addEventListener('click', fn); return b; };
+  const row = (...n) => { const r = el('div', 'row'); r.append(...n.filter(Boolean)); return r; };
+  const link = (text, href) => { const a = el('a', 'b', text); a.href = href; a.target = '_blank'; a.rel = 'noopener'; return a; };
+  /** A button that sends: once, never while something covers it, and it says what became of it. */
+  function sender(text, list, words2, out, after) {
+    const b = btn(text, async () => {
+      const t = typeof words2 === 'function' ? words2() : words2; if (box.busy || !t) return;
+      if (RULES.covered()) { out.textContent = 'Something lies over this button, so nothing was sent. Open Party Line in its own window.'; out.className = 'err'; return; }
+      box.busy = true; b.disabled = true; out.className = 'm'; out.textContent = 'Sending…';
+      try { const bad = await tell(typeof list === 'function' ? list() : list, t); if (bad.length) note('Not delivered to ' + bad.map(x => x.name).join(', ') + '.', 6000); box.busy = false; after(); }
+      catch (e) { box.busy = false; b.disabled = false; out.className = 'err'; out.textContent = 'Not sent: ' + e.message; }
+    }, 'go');
+    RULES.watch(b); return b;
+  }
+  const rankLine = p => { const r = S.game && S.game.ranks && S.game.ranks[p.sid]; return r ? (r.stars ? '★'.repeat(r.stars) + ' ' : '') + r.name + (r.done || r.helps ? `: ${r.done} finished${r.helps ? ', ' + r.helps + ' helped' : ''}` : '') : ''; };
+
+  function meet(p) {
+    if (hold && hold.kind === 'job') return give(p);
+    if (hold && hold.kind === 'mug') { hold = null; dressed = ''; dress(); confetti(p.x, 1.7, p.z, ['#ffffff', '#c99a4f'], 14, 1); words(p, ['Oh, thank you!', 'Just how I like it.', 'You remembered!', 'That will keep me going.'][fnv(p.sid + now()) % 4]); return; }
+    if (hold && hold.kind === 'cat') { words(p, ['Who is this?', 'Hello, you.', 'Can it stay here?'][fnv(p.sid) % 3]); confetti(p.x, 1.7, p.z, ['#ff4d6d'], 8, 1); return; }
+    const need = S.needs.find(n => n.sid === p.sid), ask = S.asks.find(a => a.sid === p.sid), out = el('div', 'm');
+    const head = el('div', 'm', rankLine(p)), says = p.s.checkin && p.s.checkin.text;
+    if (need) {
+      const d = need.detail || {}, paper = el('div', 'paper'); paper.append(document.createTextNode(d.text || d.summary || d.question || need.notice || 'A prompt is open in this session’s own window.'));
+      return show(p.s.label, head, paper, el('p', 'm', 'This is a prompt inside its own window. A message can’t answer it, only you can, there.'), row(need.link && link('Open it in Claude', need.link), el('span', 'sp'), btn('Close', hide)));
+    }
+    if (ask) {
+      const paper = el('div', 'paper'); if (ask.before) paper.append(document.createTextNode(clip(ask.before, 900))); paper.append(el('b', '', ask.text));
+      const r = row(), reach = el('div', 'm', RULES.reach); reach.append(ask.link ? link('answer in the session', ask.link) : document.createTextNode('answer in the session.'));
+      let pick = '';
+      const send = sender('Say it', [p], () => pick, out, () => { S.asks = S.asks.filter(a => a.sid !== p.sid); words(p, 'Got it, boss.'); hide(); }); send.disabled = true;
+      for (const [name, text] of RULES.answers) r.append(btn(name, () => { pick = text; send.disabled = false; out.className = 'm'; out.textContent = 'You will say: “' + text + '”'; send.focus(); }));
+      return show(p.s.label + ' asks you', head, paper, r, reach, out, row(btn('In your own words…', () => speak(p)), btn('Not now', async () => { try { await move('hush', p.sid + ':' + ask.since); S.asks = S.asks.filter(a => a.sid !== p.sid); hide(); } catch (e) { oops(e); } }), el('span', 'sp'), send));
+    }
+    show(p.s.label, head, el('div', 'paper', says ? '“' + says + '”' + '\n' + ago(p.s.checkin.ts) : 'Has not said yet what this is about.'),
+      row(btn('High five', () => { hide(); p.five = now() + 1300; confetti((p.x + you.x) / 2, 1.6, (p.z + you.z) / 2); words(p, 'Yes!'); }), btn('Good work!', () => { hide(); words(p, ['Thanks, boss.', 'Means a lot.', 'It was a team effort.'][fnv(p.sid + now()) % 3]); confetti(p.x, 1.8, p.z, ['#ffd23f'], 12, 1.2); })),
+      el('p', 'm', 'These two stay between you and the room. Below is what really reaches the session.'),
+      row(p.s.sendable && btn('Say something…', () => speak(p), 'go'), p.s.link && link('Open the session', p.s.link), el('span', 'sp'), btn('Walk on', hide)));
+  }
+  function speak(p, text = '') {
+    const t = el('textarea'), out = el('div', 'm'), r = row(); t.maxLength = 8000; t.value = text; t.placeholder = 'Message ' + p.s.label; t.setAttribute('aria-label', t.placeholder);
+    if (!p.s.sendable) return show(p.s.label, el('p', '', 'This session does not take messages.'), row(btn('Close', hide)));
+    if (!text) for (const q of ['What is your status?', 'Keep going.', 'Wrap up and report back.']) r.append(btn(q, () => { t.value = q; t.focus(); }));
+    show('To ' + p.s.label, t, r, out, row(el('span', 'sp'), btn('Never mind', hide), sender('Say it', [p], () => t.value.trim(), out, () => { words(p, 'On it.'); hide(); }))); t.focus();
+  }
+  function give(p) {
+    const j = hold.job, t = el('textarea'), out = el('div', 'm'); t.value = RULES.handOver(j); t.maxLength = 8000; t.setAttribute('aria-label', 'What you say with it');
+    if (!p.s.sendable) return note(p.s.label + ' does not take messages.');
+    show('Hand ' + j.id + ' to ' + p.s.label, el('div', 'paper', j.title), el('p', 'm', p.s.status === 'busy' ? 'They are in the middle of something.' : 'They have time.'), t, out,
+      row(btn('Keep it', hide), el('span', 'sp'), sender('Put it on the desk', [p], () => t.value.trim(), out, () => { hold = null; dressed = ''; dress(); confetti(p.x, 1.4, p.z, ['#d9b45c', '#ffffff'], 16, 1); words(p, 'I’ll take it from here.'); hide(); })));
+  }
+  function talkAll() {
+    const all = [...people.values()].filter(p => p.s.sendable && !p.leaving), t = el('textarea'), out = el('div', 'm'); t.maxLength = 8000; t.placeholder = 'To all ' + all.length; t.setAttribute('aria-label', t.placeholder);
+    if (!all.length) return note('Nobody takes messages right now.');
+    show('Megaphone: all ' + all.length, el('p', 'm', all.map(p => p.s.label).join(', ')), t, out, row(el('span', 'sp'), btn('Never mind', hide), sender('Tell everybody', all, () => t.value.trim(), out, () => { for (const p of all) words(p, 'Heard you, boss.', 4000); hide(); }))); t.focus();
+  }
+  function phone() {
+    const c = S.asks[0] || S.needs[0]; if (!c) return note('No calls. Nobody waits for you.');
+    const p = people.get(c.sid); if (p) meet(p);
+  }
+  function readCard() {
+    const c = hold.card, p = people.get(c.sid);
+    show('Finished by ' + (c.label || 'somebody'), el('div', 'paper', c.text), el('p', 'm', ago(c.ts)), row(p && p.s.sendable && btn('Ask about it…', () => speak(p)), el('span', 'sp'), btn('Carry it', hide), btn('Seen ✓ +2', stamp, 'go')));
+  }
+  async function stamp() {
+    if (!hold || hold.kind !== 'done') return; const id = hold.id;
+    try { const j = await move('stamp', id); hold = null; hide(); dressed = ''; dress(); note(j.ok ? 'SEEN. ' + (S.game.pile ? S.game.pile + ' to go.' : 'That was the last one.') : j.said, 2200); } catch (e) { oops(e); }
+  }
+  async function water(i) {
+    wet.add(i); const [x, z] = PLANTS[i]; confetti(x, 1.4, z, ['#6fb7e8', '#ffffff'], 22, 0.8); dressed = ''; dress();
+    if (wet.size < PLANTS.length) return note(PLANTS.length - wet.size + ' more to go.');
+    try { const j = await move('water'); wet.clear(); hold = null; dressed = ''; dress(); note(j.said); } catch (e) { oops(e); }
+  }
+  async function jobs() {
+    if (hold && hold.kind === 'job') { hold = null; dressed = ''; dress(); return note('Back on the board.'); }
+    if (hold) return note('Your hands are full.');
+    try { await full(); } catch (e) { return oops(e); }
+    const J = S.full.jobs, part = (name, list, fn) => { if (!list.length) return []; const ol = el('ol'); for (const j of list) { const b = btn('', () => fn(j)); b.append(el('b', '', j.id + ' '), el('span', 'm', j.app), el('div', '', j.title)); const li = el('li'); li.append(b); ol.append(li); } return [el('b', '', name), ol]; };
+    show('The job board', !J.ok && el('p', 'err', 'The list does not answer right now. This is the last one.'),
+      ...part('Take one down and carry it to somebody', J.list.filter(j => j.state !== 'yours'), j => { take({ kind: 'job', id: 'job:' + j.id, job: j }); hide(); note(`${j.id} is in your hands. Put it on somebody’s desk.`); }),
+      ...part('Only you can do these (opens the task)', J.list.filter(j => j.state === 'yours'), j => { if (j.url) window.open(j.url, '_blank', 'noopener'); }), !J.list.length && el('p', '', 'Nothing on the board.'));
+  }
+  async function shop() {
+    try { await full(); } catch (e) { return oops(e); }
+    const ol = el('ol'), out = el('div', 'm', 'You have 🪙 ' + S.full.coins.toLocaleString() + '.');
+    for (const it of S.full.shop) { const b = btn('', async () => { try { const j = await move('buy', it.id); if (j.ok) { hide(); confetti(you.x, 2, you.z - 1.5); note(it.name + ': delivered. Look around.'); } else { out.className = 'err'; out.textContent = j.said; } } catch (e) { oops(e); } }); b.append(el('b', '', it.name + ' '), el('span', 'm', it.owned ? '✓ yours' : '🪙 ' + it.price), el('div', '', it.what)); b.disabled = it.owned || it.price > S.full.coins; const li = el('li'); li.append(b); ol.append(li); }
+    show('Office shop', out, ol);
+  }
+  function rack() {
+    const list = S.sessions.flatMap(s => (s.claims || []).map(c => `${c.system}: ${s.label}${c.why ? ', ' + c.why : ''}`)), g = S.guard || {}, f = (g.on && g.findings) || [];
+    show('The servers', el('b', '', 'Reserved right now'), el('div', 'paper', list.join('\n') || 'Nothing. Nobody has reserved a system.'), g.on && el('b', '', 'Network Guard'), g.on && el('div', 'paper', !g.ok ? 'Does not answer right now.' : f.length ? f.map(x => x.sev + ': ' + x.text).join('\n') : 'Nothing open.'), row(g.page && link('Open the guard', g.page), el('span', 'sp'), btn('Close', hide)));
+  }
+  function closeDay() {
+    const g = S.game; if (!g) return; if (g.closed) return note('Today is closed. See you tomorrow.');
+    const l = g.lights, n = Object.values(l).filter(Boolean).length, line = (ok, t) => el('div', ok ? '' : 'm', (ok ? '🟢 ' : '🟠 ') + t);
+    show('Close the day?', line(l.calls, l.calls ? 'Nobody waits for you.' : 'Somebody still waits for you.'), line(l.pile, l.pile ? 'You have seen everything that got finished.' : g.pile + ' finished folders are unseen.'), line(l.water, l.water ? 'The plants had water.' : 'The plants are dry.'),
+      row(btn('Not yet', hide), el('span', 'sp'), btn('Lights out: +' + n * 10, async () => { try { const j = await move('close'); hide(); if (j.ok) { party = now() + 9000; for (const p of people.values()) { confetti(p.x, 1.8, p.z); words(p, 'Good night, boss!'); } } note(j.said); } catch (e) { oops(e); } }, 'go')));
+  }
+  function tune() {
+    try { const a = new (window.AudioContext || window.webkitAudioContext)(), at = a.currentTime + 0.05; [[0, 392], [1, 523], [2, 659], [3, 784], [5, 659], [6, 784], [8, 1047]].forEach(([k, f]) => { const o = a.createOscillator(), v = a.createGain(); o.type = 'square'; o.frequency.value = f; v.gain.setValueAtTime(0.03, at + k * 0.13); v.gain.exponentialRampToValueAtTime(0.0001, at + k * 0.13 + 0.16); o.connect(v).connect(a.destination); o.start(at + k * 0.13); o.stop(at + k * 0.13 + 0.18); }); setTimeout(() => a.close(), 2500); } catch (e) { /* no sound here */ }
+    party = now() + 3000;
+  }
+
+  // ------------------------------------------------------------------ you
+  const keys = new Set(), stick = { x: 0, y: 0 }; let touch = false, mouse = null, drag = null;
+  const eyeY = () => 1.62 + (CALM ? 0 : Math.sin(you.step * 5.2) * 0.022);
+  const blocked = (x, z, r = 0.27) => x < r + 0.05 || z < r + 0.05 || x > W - r - 0.05 || z > D - r - 0.05 || solids.some(s => x > s[0] - r && x < s[2] + r && z > s[1] - r && z < s[3] + r) || (r > 0.25 && [...people.values()].some(p => Math.hypot(x - p.x, z - p.z) < r + 0.2 && Math.hypot(x - p.x, z - p.z) < Math.hypot(you.x - p.x, you.z - p.z)));
+  function walk(dt) {
+    if (!playing || box.open) return;
+    const on = (...k) => k.some(c => keys.has(c)) ? 1 : 0;
+    let f = on('KeyW', 'ArrowUp') - on('KeyS', 'ArrowDown') - stick.y, r = on('KeyD') - on('KeyA') + stick.x;
+    you.yaw += (on('ArrowRight') - on('ArrowLeft')) * dt * 2.2;
+    const n = Math.hypot(f, r); if (n < 0.08) return; const v = (keys.has('ShiftLeft') || keys.has('ShiftRight') ? 5 : 3) * dt / Math.max(1, n);
+    const dx = (Math.sin(you.yaw) * f + Math.cos(you.yaw) * r) * v, dz = (-Math.cos(you.yaw) * f + Math.sin(you.yaw) * r) * v;
+    if (!blocked(you.x + dx, you.z)) you.x += dx; if (!blocked(you.x, you.z + dz)) you.z += dz; you.step += Math.hypot(dx, dz);
+  }
+  const look = (dx, dy) => { you.yaw += dx; you.pitch = Math.max(-1.35, Math.min(1.2, you.pitch - dy)); };
+  function lock() { if (touch || !playing || Q.has('nolock')) return; const c = $('cv'); try { const p = c.requestPointerLock && c.requestPointerLock(); if (p && p.catch) p.catch(() => {}); } catch (e) { /* drag to look instead */ } }
+  const locked = () => document.pointerLockElement === $('cv');
+  function use() { if (box.open || !playing) return; const t = aimNow(); if (t) t.use(); }
+  const aimNow = () => aim(locked() || touch || !mouse ? world.fwd : world.ray(mouse[0], mouse[1]));
+  addEventListener('keydown', e => {
+    if (e.code === 'Escape' && box.open) { e.preventDefault(); hide(); return; }
+    if (box.open || !playing || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (/^(Key[WASD]|Arrow|Shift|Space)/.test(e.code)) { keys.add(e.code); e.preventDefault(); }
+    if (e.repeat) return;
+    if (e.code === 'KeyE' || e.code === 'Enter' || e.code === 'Space') { e.preventDefault(); use(); } else if (e.code === 'KeyQ') drop();
+  });
+  addEventListener('keyup', e => keys.delete(e.code)); addEventListener('blur', () => keys.clear());
+  $('cv').addEventListener('mousemove', e => { if (locked()) look(e.movementX * 0.0023, e.movementY * 0.0023); else { mouse = [e.clientX / innerWidth, e.clientY / innerHeight]; if (drag) { drag.far += Math.abs(e.movementX) + Math.abs(e.movementY); look(-e.movementX * 0.004, -e.movementY * 0.004); } } });
+  $('cv').addEventListener('mousedown', e => { if (!playing || touch || e.button) return; if (locked()) use(); else drag = { far: 0 }; });
+  addEventListener('mouseup', () => { if (!drag) return; const d = drag; drag = null; if (d.far < 5 && playing && !box.open) { if (aimNow()) use(); else lock(); } });
+  // a phone: the left half walks, the right half looks, a tap uses
+  const fingers = new Map();
+  $('cv').addEventListener('touchstart', e => { e.preventDefault(); if (!playing) return; for (const t of e.changedTouches) fingers.set(t.identifier, { x: t.clientX, y: t.clientY, x0: t.clientX, y0: t.clientY, walk: t.clientX < innerWidth * 0.42 && t.clientY > innerHeight * 0.4 }); }, { passive: false });
+  $('cv').addEventListener('touchmove', e => { e.preventDefault(); for (const t of e.changedTouches) { const f = fingers.get(t.identifier); if (!f) continue; if (f.walk) { const dx = (t.clientX - f.x0) / 52, dy = (t.clientY - f.y0) / 52, n = Math.max(1, Math.hypot(dx, dy)); stick.x = dx / n; stick.y = dy / n; knob(); } else look(-(t.clientX - f.x) * 0.0062, -(t.clientY - f.y) * 0.0052); f.x = t.clientX; f.y = t.clientY; } }, { passive: false });
+  const lift = e => { for (const t of e.changedTouches) { const f = fingers.get(t.identifier); fingers.delete(t.identifier); if (f && f.walk) { stick.x = stick.y = 0; knob(); } } };
+  $('cv').addEventListener('touchend', lift); $('cv').addEventListener('touchcancel', lift);
+  const knob = () => { const i = $('stick').firstElementChild; i.style.left = 36 + stick.x * 36 + 'px'; i.style.top = 36 + stick.y * 36 + 'px'; };
+  $('act').addEventListener('click', use); $('put').addEventListener('click', drop);
+  function begin() { playing = true; $('start').hidden = true; $('cv').focus(); if (touch) { $('stick').hidden = false; } lock(); }
+  if (matchMedia('(pointer: coarse)').matches) { touch = true; $('keys').textContent = 'The left thumb walks, the right one looks around. The round button uses what you look at.'; $('dot').hidden = false; }
+  $('go').addEventListener('click', begin);
+
+  // ------------------------------------------------------------------ names over heads, hints, and the thing in your hand
+  const tags = new Map();
+  function overlay() {
+    const near = [];
+    for (const p of people.values()) {
+      const st = p.leaving ? 'idle' : stateOf(p), d = Math.hypot(p.x - you.x, p.z - you.z), w = p.words && p.words.until > now() ? p.words.text : '', at = world.spot(p.x, (p.sits ? 1.72 : 1.85) + (p.y || 0), p.z);
+      let t = tags.get(p.sid);
+      if (!at || at[0] < -0.2 || at[0] > 1.2 || (d > 9 && st !== 'need' && st !== 'asks' && !w)) { if (t) t.hidden = true; continue; }
+      if (!t) { t = el('div', 'tag'); t.append(el('i'), el('span'), el('small')); $('tags').append(t); tags.set(p.sid, t); }
+      t.hidden = false; const cls = 'tag ' + st + (d > 5.5 ? ' far' : ''); if (t.className !== cls) t.className = cls;
+      if (t.children[1].textContent !== p.s.label) t.children[1].textContent = p.s.label;
+      const extra = w || (st === 'asks' && d < 5.5 ? 'wants to ask you something' : st === 'need' && d < 5.5 ? 'needs you' : ''); if (t.children[2].textContent !== extra) t.children[2].textContent = extra; t.children[2].hidden = !extra;
+      near.push([d, t, at]);
+    }
+    for (const [id, t] of tags) if (!people.has(id)) { t.remove(); tags.delete(id); }
+    near.sort((a, b) => b[0] - a[0]).forEach(([, t, at], i) => { t.style.zIndex = i; t.style.transform = `translate(${Math.round(at[0] * innerWidth)}px,${Math.round(at[1] * innerHeight)}px) translate(-50%,-100%)`; });
+    target = playing && !box.open ? aimNow() : null;
+    $('dot').classList.toggle('on', !!target); $('dot').hidden = !playing || box.open || (!locked() && !touch && !!mouse);
+    const h = $('hint'), text = target ? target.text : ''; if (h._t !== text) { h._t = text; h.textContent = ''; if (text) { if (!touch) h.append(el('kbd', '', 'E')); h.append(document.createTextNode(text)); } }
+    if (touch) { $('act').hidden = !target; $('put').hidden = !hold || box.open; }
+    const what = hold ? hold.kind === 'job' ? hold.job.id + ': ' + clip(hold.job.title, 60) : hold.kind === 'done' ? 'Finished: ' + clip(hold.card.text, 60) : NAMES[hold.kind] : ''; $('held').hidden = !what; $('held').textContent = what;
+    const c = [...S.asks, ...S.needs]; let where = '';
+    if (c.length) { const p = people.get(c[0].sid); if (p) { const a = Math.atan2(p.x - you.x, -(p.z - you.z)) - you.yaw, k = Math.atan2(Math.sin(a), Math.cos(a)); where = Math.abs(k) < 0.5 ? '▲' : Math.abs(k) > 2.4 ? '▼' : k > 0 ? '▶' : '◀'; } }
+    const ct = c.length ? `${where} ${c.length === 1 ? '1 wants a word' : c.length + ' want a word'}` : ''; if ($('calls').textContent !== ct) $('calls').textContent = ct;
+  }
+
+  // ------------------------------------------------------------------ the picture
+  function size() { const k = Q.has('px') ? +Q.get('px') : Math.max(2, Math.round(Math.min(innerWidth, innerHeight * 1.6) / 420)); $('cv').width = Math.max(160, Math.ceil(innerWidth / k)); $('cv').height = Math.max(120, Math.ceil(innerHeight / k)); }
+  addEventListener('resize', size); size();
+  let last = 0, skyAt = 0;
+  function frame(ts) {
+    const dt = Math.min(0.06, (ts - last) / 1000 || 0.016), t = ts / 1000; last = ts;
+    if (ts - skyAt > 60000) { skyAt = ts; const h = hourNow(); if (Math.abs(h - hour) > 0.2) { hour = h; set('sky', sky(h)); dressed = ''; dress(); } }
+    walk(dt); walkPeople(dt); prowl(dt);
+    if (!playing && !CALM) you.yaw = Math.sin(t * 0.12) * 0.35;
+    render(t); overlay();
+    schedule();
+  }
+  // Smooth while you walk; an idle page draws a few pictures a second, a hidden one none.
+  function schedule() {
+    if (document.hidden) return;
+    const lively = (playing && document.hasFocus() && !box.open) || bits.length || planes.length || [...people.values()].some(p => p.path.length);
+    if (lively) requestAnimationFrame(frame); else setTimeout(() => requestAnimationFrame(frame), box.open ? 160 : 90);
+  }
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { last = 0; requestAnimationFrame(frame); poll(); } });
+  function prowl(dt) {
+    if (cat.held) return;
+    if (!cat.to && now() > cat.next && !CALM) { for (let i = 0; i < 8; i++) { const x = 1 + Math.random() * 16.5, z = [2.1, 5.1, 8.2, 11.4][Math.floor(Math.random() * 4)]; if (!blocked(x, z, 0.2)) { cat.to = [[cat.x > 9 ? 17.2 : 3.4, cat.z], [cat.x > 9 ? 17.2 : 3.4, z], [x, z]]; break; } } }
+    if (cat.to) { const [x, z] = cat.to[0], dx = x - cat.x, dz = z - cat.z, d = Math.hypot(dx, dz), k = Math.min(1, dt * 1.1 / (d || 1)); if (d < 0.05) { cat.to.shift(); if (!cat.to.length) { cat.to = null; cat.next = now() + 8000 + Math.random() * 20000; } } else { cat.x += dx * k; cat.z += dz * k; cat.yaw = Math.atan2(dx, dz); } }
+  }
+  function render(t) {
+    const night = hour < 6.5 || hour >= 19, dusk = !night && (hour < 8 || hour > 17), closed = S.game && S.game.closed && party < now();
+    const amb = closed ? [0.3, 0.32, 0.46] : night ? [0.52, 0.49, 0.52] : dusk ? [0.86, 0.76, 0.68] : [0.98, 0.97, 0.93];
+    const lights = [];
+    if (night && !closed) for (const z of [3.1, 7.1, 11.1]) for (const x of [5.1, 10.1, 15.1]) lights.push([x, 2.7, z, 1.7, '#ffe2b0']);
+    for (const p of people.values()) { if (p.desk < 0 || p.path.length) continue; const st = stateOf(p), d = DESKS[p.desk]; if (st === 'busy' || st === 'shell') lights.push([d.x - 0.4, 1.1, d.z - 0.5, night ? 0.9 : 0.35, '#9fd4ff']); else if ((st === 'need' || st === 'asks') && (CALM || t % 1.2 < 0.7)) lights.push([d.x - 0.5, 1.5, d.z, 0.9, st === 'need' ? '#ff4a38' : '#ffb000']); }
+    if (party > now()) ['#ff4d6d', '#4db8ff', '#4dff7a', '#c77dff'].forEach((c, i) => lights.unshift([10 + Math.cos(t * 1.4 + i * 1.6) * 5, 1.5, 7 + Math.sin(t * 1.4 + i * 1.6) * 4, 2.2, c]));
+    world.begin({ x: you.x, y: eyeY(), z: you.z, yaw: you.yaw, pitch: you.pitch }, innerWidth < innerHeight ? 1.45 : 1.15, amb, lights, [0.08, 0.07, 0.06]);
+    for (const k of ['room', 'sky', 'leaves', 'goods', 'stuff']) world.draw(M[k]);
+    for (const p of people.values()) { const pose = poseOf(p, t); world.draw(p.meshes[pose] || (p.meshes[pose] = world.mesh(person(p.sid, p.shirt || '#455a64', pose))), place(p.x, (p.y || 0) + (pose === 'sleep' && !CALM ? Math.sin(t * 1.3 + p.x) * 0.008 : 0), p.z, p.yaw)); }
+    if (!cat.held) world.draw(cat.to ? M.cat : M.catsit, place(cat.x, cat.to && !CALM ? Math.abs(Math.sin(t * 9)) * 0.02 : 0, cat.z, cat.yaw));
+    if (S.game && (S.game.owned || []).includes('kitten')) { const p = S.game.star && people.get(S.game.star.sid), d = p && p.desk >= 0 ? DESKS[p.desk] : null; world.draw(M.kitten, d ? place(d.x - 0.56, 1.25, d.z + 0.02, 0, 0.8) : place(18.9, 0.42, 11.6, -1.2)); }
+    if (S.game && (S.game.owned || []).includes('vacuum') && M.mug) { const u = CALM ? 0.3 : (t * 0.06) % 2, x = 4 + (u < 1 ? u : 2 - u) * 12.5; if (!M.vac) set('vac', new Boxes().b(-0.2, 0.02, -0.2, 0.4, 0.09, 0.4, '#c8c8d2').b(-0.05, 0.11, -0.05, 0.1, 0.03, 0.1, '#4dff7a', 0, 1)); world.draw(M.vac, place(x, 0, 11.1)); }
+    for (let i = planes.length - 1; i >= 0; i--) { const q = planes[i], u = (now() - q.t) / 1500; if (u >= 1 || !people.has(q.b.sid)) { planes.splice(i, 1); continue; } const x = q.a.x + (q.b.x - q.a.x) * u, z = q.a.z + (q.b.z - q.a.z) * u; world.draw(M.plane, place(x, 1.5 + Math.sin(u * Math.PI) * 0.8, z, Math.atan2(q.b.x - q.a.x, q.b.z - q.a.z), 1, (u - 0.5) * 0.7)); }
+    for (let i = bits.length - 1; i >= 0; i--) { const b = bits[i]; b.vy -= 0.09; b.x += b.vx * 0.016; b.y += b.vy * 0.016; b.z += b.vz * 0.016; if (b.t < now() || b.y < 0) bits.splice(i, 1); else world.draw(M['bit' + b.c] || M['bit#ffffff'], place(b.x, b.y, b.z, b.x * 20)); }
+    if (hold && !box.open) { const sway = CALM ? 0 : Math.sin(you.step * 5.2) * 0.012; const at = { job: [0.2, -0.27, -0.55, 0.25, 0.7], done: [0.2, -0.27, -0.55, 0.25, 0.7], mug: [0.24, -0.27, -0.5, 0.4, 0], can: [0.26, -0.34, -0.6, 0.15, 0], cat: [0.05, -0.42, -0.62, 2.7, 0] }[hold.kind]; world.hand(M[{ job: 'folder', done: 'green', mug: 'mug', can: 'can', cat: 'catsit' }[hold.kind]], place(at[0], at[1] + sway, at[2], at[3], 1, at[4])); }
+  }
+
+  fetch('/api/config').then(r => r.json()).then(c => { S.owner = c.owner || 'boss'; if (c.owner) document.querySelector('#start b').textContent = 'Good to see you, ' + c.owner + '.'; }).catch(() => {});
+  // Test hooks, and handy in the console.
+  window.floor = { S, you, people, begin, use, drop, things, hide, holding: () => hold, target: () => target && target.text, stand(x, z, yaw = 0, pitch = 0) { Object.assign(you, { x, z, yaw, pitch }); }, face(x, y, z) { you.yaw = Math.atan2(x - you.x, -(z - you.z)); you.pitch = Math.atan2(y - 1.62, Math.hypot(x - you.x, z - you.z)); }, blocked };
+  poll(); requestAnimationFrame(frame);
+})();

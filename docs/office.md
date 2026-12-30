@@ -37,6 +37,7 @@ Each animation is a real event:
 - **Toasts.** When a session messages you or starts waiting on you, a small Win95 window appears with *Reply* and *Open session*. At most two at a time; they dismiss themselves after 15 seconds (waiting ones stay until the session is answered, or you dismiss them), they never take focus, and Escape clears them. With two or more sessions waiting, a single toast opens a queue, longest wait first; the door, the status bar and the small-mode ticker open it too.
 - **Clicking.** Click a worker to see its status, check-in, claims and recent messages and to message it; its dialog has "Show only this session in the chat". Click the operator to message any session, the rack for claims, the corkboard for open help requests, and the door for who needs you. Sending works exactly as in the chatroom (through the relay).
 - **Dialogs.** A message you started stays with its session (or the Message box) if you close the dialog. Quick replies sit above the box (*Yes, go ahead*, *No, hold off* … when the session asked something); they fill the box, they don't send. Tab stays inside the dialog and focus goes back where it was.
+- **Walk in** (**W**): the office in 3D, see [floor.md](floor.md). In the Mac app it opens in your browser.
 - **Play** (**P**): the office as a small game, with a switchboard for who waits on you. See [play.md](play.md).
 - **Toolbar** (keys work when no box is open):
   - *Message* (**N**): message one session or several. Tick the ones you want.

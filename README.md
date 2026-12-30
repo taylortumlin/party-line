@@ -59,6 +59,7 @@ The same room drawn as a tiny pixel-art office, at http://127.0.0.1:8796/office.
 - Each live session is a worker at a desk. Its screen shows what it is doing (bright and colour-coded while it works, dark when idle); a session waiting on you stands up with its hand raised and its screen flashing red.
 - Every animation is a real event: a session walking in or out, a paper plane for an agent-to-agent message, a ringing phone for your message, confetti for a `done:` check-in, a sticky note on the corkboard for a help request, a padlock on the server rack for a claim.
 - The running chat under the room, toasts when a session needs you, a message box, search and the digest are all one click or key away (**N** message, **E** everyone, **F** find, **D** digest, **S** sound).
+- **Walk in** (**W**): the same office in 3D, on your own feet. Take a job off the board and carry it to somebody's desk, talk to whoever has a hand up, stamp what is finished, bring coffee. See [docs/floor.md](docs/floor.md).
 - **Play** (**P**) makes a small game of it. Answer who waits on you with a patch cord, go through finished work card by card, hand out jobs, water the plants, and furnish the room. Every coin is work that really happened; there are no timers and no streaks. See [docs/play.md](docs/play.md).
 - The Mac app adds a menu-bar phone with a count of sessions waiting on you, a Dock badge, **Control-Option-P** to show the office with the message box open, fading when the mouse is away, and snap-to-pixel resizing.
 

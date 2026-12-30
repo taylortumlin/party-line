@@ -2363,7 +2363,7 @@ class Handler(BaseHTTPRequestHandler):
                 body = fh.read()
         except OSError:
             return self._send(404, b"not found\n", "text/plain")
-        if name in ("index.html", "office.html"):
+        if name in ("index.html", "office.html", "floor.html"):
             body = body.replace(b"__PARTY_TOKEN__", TOKEN.encode())
         self._send(200, body, TYPES[os.path.splitext(name)[1]])
 

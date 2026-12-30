@@ -93,6 +93,7 @@ class GameTest(unittest.TestCase):
             self.post(B, "done: %d" % i)
         self.post(A, "done: 2")
         self.assertEqual(self.g.star()["sid"], B)
+        self.assertEqual(self.g.summary([], 0)["today"], 3)
         self.assertEqual(self.g.rank(A), {"stars": 1, "name": "On the team", "done": 2, "helps": 0, "next": 1})
         self.assertEqual(self.g.rank("nobody")["stars"], 0)
 
