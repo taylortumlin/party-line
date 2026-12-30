@@ -79,11 +79,11 @@ body.lost .lostnote{display:block;position:absolute;left:50%;top:8px;transform:t
 .tip .m{color:#444}
 .tip .ck{margin-top:2px}
 /* the empty office: a note over the empty desks on how sessions come in (a Win95 tooltip, like the bubbles) */
-.hint{position:absolute;left:10%;right:0;top:46%;width:max-content;max-width:min(calc(104px * var(--s)),88%);margin:0 auto;background:var(--tipbg);border:1px solid #000;padding:3px 7px 4px;line-height:14px;text-align:center;pointer-events:none;z-index:1;box-shadow:2px 2px 0 #00000055}
-.hint b{display:block;margin-bottom:1px}
-.hint span{display:block;color:#333}
-html.tiny .hint{top:40%;padding:2px 5px}
-html.tiny .hint span{display:none}
+.ohint{position:absolute;left:10%;right:0;top:46%;width:max-content;max-width:min(calc(104px * var(--s)),88%);margin:0 auto;background:var(--tipbg);border:1px solid #000;padding:3px 7px 4px;line-height:14px;text-align:center;pointer-events:none;z-index:1;box-shadow:2px 2px 0 #00000055}
+.ohint b{display:block;margin-bottom:1px}
+.ohint span{display:block;color:#333}
+html.tiny .ohint{top:40%;padding:2px 5px}
+html.tiny .ohint span{display:none}
 
 .log{list-style:none;margin:0;padding:2px;width:calc(180px * var(--s) + 4px);height:68px;overflow-y:auto}
 /* in a browser tab (the phone), the running chat takes the rest of the screen */
@@ -267,8 +267,8 @@ body.rolled .tick{display:flex}
 
 /* toasts: small Win95 windows over the top of the room */
 .toasts{position:absolute;z-index:9;left:6px;right:6px;top:46px;display:flex;flex-direction:column;gap:4px;pointer-events:none;max-height:calc(100% - 60px);overflow:hidden}
-/* in the browser too, toasts sit over the room, never over the newest lines of the chat */
-html:not(.native) .toasts{max-width:420px;margin:0 auto}
+/* they sit over the room, never over the newest lines of the chat, and stay notice-sized in a big window */
+.toasts{max-width:420px;margin:0 auto}
 .toast{pointer-events:auto;padding:2px;box-shadow:inset -1px -1px var(--dk),inset 1px 1px var(--hi),inset -2px -2px var(--lo),inset 2px 2px #dfdfdf,2px 2px 0 #00000055;animation:tin .14s steps(3,end)}
 @keyframes tin{from{transform:translateY(-8px);opacity:.3}to{transform:none;opacity:1}}
 .toast .title{height:18px}

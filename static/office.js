@@ -1594,9 +1594,9 @@
   const whoChip = el('button', 'fl who');
   whoChip.type = 'button'; whoChip.dataset.f = 'who'; whoChip.hidden = true; whoChip.title = 'Show everything again';
   lbar.appendChild(whoChip);
-  function setFilter(f) {
+  function setFilter(f, keep = true) {   // keep: remember it for the next visit
     filter = f;
-    if (f !== 'who') { only = null; whoChip.hidden = true; try { localStorage.setItem('plOffice.filter', f); } catch (x) { /* ignore */ } }
+    if (f !== 'who') { only = null; whoChip.hidden = true; if (keep) try { localStorage.setItem('plOffice.filter', f); } catch (x) { /* ignore */ } }
     for (const x of lbar.querySelectorAll('[data-f]')) x.setAttribute('aria-pressed', String(x.dataset.f === filter));
   }
   function showOnly(sid) {
@@ -1611,15 +1611,32 @@
     renderLog();
     logEl.scrollTop = logEl.scrollHeight;
   }
+  function pickFilter(f, keep) {
+    setFilter(f, keep);
+    logEl.scrollTop = logEl.scrollHeight;
+    renderLog();
+    logEl.scrollTop = logEl.scrollHeight;
+  }
+  // The "While you were out" card shows what was said to you, and only borrows the filter for it: when
+  // the card goes, the chat is back as you had it, unless you picked a filter yourself meanwhile.
+  let lent = null;
+  function lendFilter(f) {
+    if (filter === f) return;
+    lent = lent || { f: filter, sid: only };
+    pickFilter(f, false);
+  }
+  function returnFilter() {
+    const b = lent;
+    lent = null;
+    if (!b) return;
+    if (b.f === 'who' && workers.has(b.sid)) showOnly(b.sid); else pickFilter(b.f === 'who' ? 'all' : b.f);
+  }
   lbar.addEventListener('click', e => {
     const b = e.target.closest('[data-f]');
     if (!b) return;
     const f = b.dataset.f === 'who' ? 'all' : b.dataset.f;   // the chip is the way back
-    if (f === filter) return;
-    setFilter(f);
-    logEl.scrollTop = logEl.scrollHeight;
-    renderLog();
-    logEl.scrollTop = logEl.scrollHeight;
+    if (lent) { lent = null; setFilter(filter); }   // your click: whatever is pressed now is your choice
+    if (f !== filter) pickFilter(f);
   });
   for (const x of lbar.querySelectorAll('[data-f]')) x.setAttribute('aria-pressed', String(x.dataset.f === filter));
 
@@ -1674,6 +1691,7 @@
     const t = toasts.get(key);
     if (!t) return;
     clearTimeout(t.timer); toasts.delete(key); t.box.remove();
+    if (t.gone) t.gone();
   }
   function openSessionFor(sid) {
     const w = workers.get(sid);
@@ -1767,7 +1785,7 @@
     const box = el('div', 'toast out away'), bar = el('div', 'title'), ctl = el('div', 'ctl'), x = el('button', 'out', '×');
     const body = el('div', 'tbd'), row = el('div', 'row'), dg = el('button', 'b out sm', 'Digest'), ok = el('button', 'b out sm', 'OK');
     x.type = dg.type = ok.type = 'button'; x.setAttribute('aria-label', 'Dismiss');
-    const t = { key: 'away', box, sticky: true, timer: 0 };
+    const t = { key: 'away', box, sticky: true, timer: 0, gone: returnFilter };
     const gone = () => dismissToast('away');
     x.addEventListener('click', gone); ok.addEventListener('click', gone);
     dg.addEventListener('click', () => { gone(); openDigest(); });
@@ -1781,7 +1799,7 @@
     lines.forEach(l => body.firstChild.appendChild(el('div', '', l)));
     row.append(dg, ok); body.appendChild(row); box.append(bar, body);
     toasts.set('away', t); toastBox.appendChild(box);
-    if (msgs) lbar.querySelector('[data-f=tome]').click();   // show them
+    if (msgs) lendFilter('tome');   // show them
   }
   const IDLE_AWAY = 20 * 60000;
   let lastActive = now();
@@ -2288,7 +2306,7 @@
   // ------------------------------------------------------------------ the empty office: what to do first
   // With nobody on the line, a note over the empty desks says how people come in. A brand-new room (no
   // sessions and nothing said yet) gets a welcome; an office that has just emptied out, a shorter note.
-  const hintEl = el('div', 'hint');
+  const hintEl = el('div', 'ohint');
   hintEl.hidden = true;
   $('over').appendChild(hintEl);
   function renderHint() {
