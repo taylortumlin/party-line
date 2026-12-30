@@ -35,7 +35,7 @@ Set `PARTY_LINE_JOBS` to a program of yours and *Play* gets a *Jobs* button. Par
   "url": "https://…", "why": "A customer noticed it.", "say": "Please take on API-31 …"}]
 ```
 
-Only `id` and `title` are required. `state` is `yours` (only you can do it: a click opens `url`) or `open` (you can hand it to a session: that fills the message box with `say`, and you send it). A program that fails or takes more than 50 seconds leaves the last list up.
+Only `id` and `title` are required. `state` is `yours` (only you can do it: a click opens `url`) or `open` (you can hand it to a session: that fills the message box with `say`, and you send it; a line is added that this hands over the work and is no yes to deleting, money, keys, access or anything public). A program that fails or takes more than 50 seconds leaves the last list up.
 
 ## Inside another app's page
 
