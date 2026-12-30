@@ -7,6 +7,8 @@
   const JOB = ' (From the job board: this gives you the work, not a yes to everything in it. For deleting, money, keys, access or anything public, ask me in your own window.)';
   const names = l => l.length < 3 ? l.join(' and ') : l.slice(0, -1).join(', ') + ' and ' + l[l.length - 1];
   window.partyRules = {
+    /** Somebody is sent to look at a machine. Looking is not repairing. */
+    lookAt: names_ => `On the status page ${names(names_)} ${names_.length === 1 ? 'shows' : 'show'} as down. Please have a look: first only read, find out whether it is really down and why, and tell me what you would do.` + JOB,
     /** The invitation to a meeting: who is in it, who leads, and how they keep out of each other's way. */
     meeting: (topic, people, job) => `A meeting about ${job ? job.id + ': ' : ''}${topic}. In it: ${names(people)}. ${people[0]} leads: split the work so that no two of you do the same thing, and say on the board who does what (party-line checkin). Write to each other directly. ${people[0]} tells me what came out.${job && job.say ? ' About the job: ' + job.say : ''}` + JOB,
 

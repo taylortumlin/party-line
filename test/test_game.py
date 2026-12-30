@@ -191,6 +191,42 @@ class JobsTest(unittest.TestCase):
                 self.assertEqual((state["ok"], len(state["list"])), (ok, 1), body)
 
 
+class RacksTest(unittest.TestCase):
+    PAGE = {"publicGroupList": [{"name": "Machines", "monitorList": [{"id": 1, "name": "alpha"}, {"id": 2, "name": "beta"}, {"id": 3, "name": "gamma"}]},
+                                {"name": "Empty", "monitorList": []}, "nonsense", {"monitorList": [{"id": 9}, None]}]}
+    BEATS = {"heartbeatList": {"1": [{"status": 0, "time": "2026-05-04 11:00:00"}, {"status": 1, "time": "2026-05-04 11:01:00"}],
+                               "2": [{"status": 1, "time": "2026-05-04 11:00:00"}, {"status": 0, "time": "2026-05-04 11:01:00.000"}, {"status": 0, "time": "2026-05-04 11:02:00"}],
+                               "3": [{"status": 3, "time": "x"}]}}
+
+    def test_a_status_page_becomes_racks(self):
+        got = server.read_racks(self.PAGE, self.BEATS)
+        self.assertEqual([(g["name"], [(i["name"], i["state"]) for i in g["items"]]) for g in got],
+                         [("Machines", [("alpha", "up"), ("beta", "down"), ("gamma", "off")]), ("Servers", [("?", "off")])])
+        self.assertEqual(got[0]["items"][1]["since"], server.beat_ms("2026-05-04 11:01:00"))
+        many = {"publicGroupList": [{"name": "x", "monitorList": [{"id": i, "name": "n" * 300} for i in range(900)]}]}
+        self.assertEqual((len(server.read_racks(many, self.BEATS)[0]["items"]), len(server.read_racks(many, self.BEATS)[0]["items"][0]["name"])), (240, 60))
+        for page, beats in (({}, self.BEATS), (self.PAGE, {}), ([], []), (None, None)):
+            self.assertRaises(ValueError, server.read_racks, page, beats)
+
+    def test_a_page_that_goes_away_keeps_the_last_racks_and_says_so(self):
+        state = {"on": True, "ok": False, "at": None, "rev": 0, "groups": []}
+        answers = [self.PAGE, self.BEATS, self.PAGE, self.BEATS, OSError("gone"), OSError("gone")]
+
+        def ask(req, timeout):
+            self.assertLessEqual(timeout, 15)
+            a = answers.pop(0)
+            if isinstance(a, Exception):
+                raise a
+            return mock.MagicMock(__enter__=lambda s: mock.Mock(read=lambda n: json.dumps(a).encode()))
+        with mock.patch.object(server, "RACKS", state), mock.patch.object(server, "RACKS_URL", "http://status.test/api/status-page/x"), \
+                mock.patch.object(server.urllib.request, "urlopen", ask), mock.patch.object(server, "log"):
+            seen = []
+            for _ in range(4):
+                server.racks_once()
+                seen.append((state["ok"], state["rev"], len(state["groups"])))
+        self.assertEqual(seen, [(True, 1, 2), (True, 1, 2), (False, 2, 2), (False, 2, 2)])
+
+
 class MovesOverHttpTest(unittest.TestCase):
     def setUp(self):
         d = tempfile.mkdtemp(prefix="party-line-moves-")

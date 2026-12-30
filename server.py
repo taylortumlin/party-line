@@ -26,6 +26,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.request
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
@@ -188,6 +189,11 @@ RELAY_NAME = "Party Line"
 RELAY_MODEL = os.environ.get("PARTY_LINE_RELAY_MODEL", "haiku")
 # Optional: a command that prints the owner's open jobs as JSON (docs/play.md), and the one site
 # that may show the office inside a page of its own.
+# Optional: a status page of Uptime Kuma (http://<host>:3001/api/status-page/<name>), or anything that answers like
+# one. Its groups and services stand as racks in the office's server room (docs/floor.md). Only read, once a minute.
+RACKS_URL = os.environ.get("PARTY_LINE_RACKS", "").strip().rstrip("/")
+if not re.fullmatch(r"https?://[^\s/?#@]+(?:/[^\s?#]*)?/api/status-page/[A-Za-z0-9_-]{1,80}", RACKS_URL):
+    RACKS_URL = ""
 JOBS_CMD = os.path.expanduser(os.environ.get("PARTY_LINE_JOBS", "").strip())
 FRAME_ORIGIN = os.environ.get("PARTY_LINE_FRAME", "").strip().rstrip("/")
 if not re.fullmatch(r"(?:https://[a-z0-9.-]+|http://(?:127\.0\.0\.1|localhost))(?::\d{1,5})?", FRAME_ORIGIN):
@@ -1735,7 +1741,6 @@ def guard_findings(state):
 
 
 def guard_poll_once():
-    import urllib.request
     now = int(time.time() * 1000)
     try:
         req = urllib.request.Request(GUARD_URL, headers={"User-Agent": "party-line"})
@@ -1756,6 +1761,69 @@ def guard_loop():
         return
     while True:
         guard_poll_once()
+        time.sleep(60)
+
+
+RACKS = {"on": bool(RACKS_URL), "ok": False, "at": None, "rev": 0, "groups": []}
+RACK_STATE = {0: "down", 1: "up", 2: "up", 3: "off"}    # Uptime Kuma: down, up, pending (not sure yet), maintenance
+
+
+def beat_ms(text):
+    try:
+        return int(datetime.strptime(str(text)[:19], "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc).timestamp() * 1000)
+    except ValueError:
+        return None
+
+
+def read_racks(page, beats):
+    """The status page and its heartbeats as [{"name", "items": [{"name", "state", "since"}]}]. ValueError if it is neither."""
+    groups, lists = page.get("publicGroupList") if isinstance(page, dict) else None, beats.get("heartbeatList") if isinstance(beats, dict) else None
+    if not isinstance(groups, list) or not isinstance(lists, dict):
+        raise ValueError("not a status page")
+    out, left = [], 240
+    for g in groups[:16]:
+        items = []
+        for m in (g.get("monitorList") if isinstance(g, dict) else None) or []:
+            if not isinstance(m, dict) or left <= 0:
+                continue
+            left -= 1
+            row = lists.get(str(m.get("id"))) or []
+            row = [b for b in row if isinstance(b, dict)]
+            state = RACK_STATE.get(row[-1].get("status"), "off") if row else "off"
+            since = None
+            if state == "down":          # how long already, as far as the page remembers
+                for b in reversed(row):
+                    if b.get("status") != 0:
+                        break
+                    since = beat_ms(b.get("time")) or since
+            items.append({"name": one_line(str(m.get("name") or "?"), 60), "state": state, "since": since})
+        if items:
+            out.append({"name": one_line(str(g.get("name") or "Servers"), 40), "items": items})
+    return out
+
+
+def racks_once():
+    def ask(url):
+        with urllib.request.urlopen(urllib.request.Request(url, headers={"Accept": "application/json"}), timeout=15) as r:
+            return json.loads(r.read(4 << 20))
+    try:
+        base, name = RACKS_URL.rsplit("/", 1)
+        groups = read_racks(ask(RACKS_URL), ask("%s/heartbeat/%s" % (base, name)))
+        with ROOM.lock:
+            if groups != RACKS["groups"] or not RACKS["ok"]:
+                RACKS["rev"] += 1
+            RACKS.update(ok=True, groups=groups, at=int(time.time() * 1000))
+    except (OSError, ValueError) as e:
+        with ROOM.lock:
+            if RACKS["ok"] or RACKS["at"] is None:
+                RACKS["rev"] += 1
+                log("racks: the status page does not answer (%s)" % type(e).__name__)
+            RACKS.update(ok=False, at=int(time.time() * 1000))
+
+
+def racks_loop():
+    while RACKS_URL:
+        racks_once()
         time.sleep(60)
 
 
@@ -2227,6 +2295,7 @@ def poll(since):
         relay = ROOM.relay
         return {"rev": ROOM.rev, "boot": BOOT, "version": VERSION, "events": evs, "sessions": sessions, "needs": needs(),
                 "asks": asks(), "game": game_state(),
+                "racks": {k: RACKS[k] for k in ("on", "ok", "rev")},
                 "relay": {"on": RELAY_ON, "live": bool(relay), "status": relay["status"] if relay else None},
                 "guard": dict(GUARD, findings=list(GUARD["findings"])),
                 "stats": {"files": len(ROOM.files), "lastScan": ROOM.last_scan_ms,
@@ -2329,6 +2398,9 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, poll(since))
         if u.path == "/api/config":
             return self._json(200, config())
+        if u.path == "/api/racks":
+            with ROOM.lock:
+                return self._json(200, RACKS)
         if u.path == "/api/game":
             with ROOM.lock:
                 return self._json(200, game_state(full=True))
@@ -2451,6 +2523,7 @@ def main():
     scan_registry()
     threading.Thread(target=scanner, daemon=True).start()
     threading.Thread(target=jobs_loop, daemon=True).start()
+    threading.Thread(target=racks_loop, daemon=True).start()
     threading.Thread(target=digest_loop, daemon=True).start()
     threading.Thread(target=guard_loop, daemon=True).start()
     srv = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)

@@ -128,6 +128,7 @@ Settings are environment variables in the server's launchd plist (`~/Library/Lau
 | `PARTY_LINE_TS_DEVICES` | your phones, tablets and computers | the Tailscale addresses that get in, with commas between; `auto` lists your devices again (after a new phone, say) |
 | `PARTY_LINE_GUARD_URL` | empty | the URL of a network monitor's findings JSON, for the lamp on the office's server rack ([Network Guard lamp](#network-guard-lamp)); empty = no lamp, no polling |
 | `PARTY_LINE_JOBS` | empty | a program that prints your open jobs as JSON, for the job board in *Play* ([docs/play.md](docs/play.md)) |
+| `PARTY_LINE_RACKS` | empty | the API address of an Uptime Kuma status page, for the server room of the walk-in office ([docs/floor.md](docs/floor.md)) |
 | `PARTY_LINE_FRAME` | empty | the one site (`https://…`) that may show the office inside a page of its own ([docs/play.md](docs/play.md)) |
 | `PARTY_LINE_GUARD_PAGE` | empty | the guard's own page, linked from the rack dialog |
 | `PARTY_LINE_RELAY` | `1` | `0` = no relay (messages go straight into inboxes, without a return address) |

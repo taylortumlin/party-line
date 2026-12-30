@@ -60,6 +60,9 @@
   // the meeting room, through the doorway in the east wall: x 20.2 to 27.2, z 6.5 to 13.5
   const MR = { x0: 20.2, x1: 27.2, z0: 6.5, z1: 13.5, door0: 9.1, door1: 10.4, x: 23.7, z: 10 };
   const CHAIRS = [[23.7 - 0.8, 8.75, 0], [23.7 + 0.8, 8.75, 0], [23.7 - 0.8, 11.25, Math.PI], [23.7 + 0.8, 11.25, Math.PI], [21.95, 10, Math.PI / 2], [25.45, 10, -Math.PI / 2]];
+  // the server room, north of it, through a doorway of its own
+  const SR = { x0: 20.2, x1: 27.2, z0: 0, z1: 6.3, door0: 2.3, door1: 3.6 }, RACK_N = 12;
+  const RACKS = []; for (const [z, yaw] of [[0.62, 0], [5.68, Math.PI]]) for (let i = 0; i < 5; i++) RACKS.push({ x: 21.55 + i * 1.18, z, yaw });
   const inRoom = x => x > 20.1;
   const LINE = [10, 8.8, 11.2];   // in front of your desk: whoever wants you comes and waits here, three at most
   const solids = [];   // [x0, z0, x1, z1]: what you can't walk through
@@ -69,8 +72,9 @@
     const B = new Boxes(), wall = '#cbc2a8', oak = '#8f6b45', top = '#b48c5c';
     B.b(0, -0.1, 0, W, 0.1, D, '#25706b', 1); B.b(0, HIGH, 0, W, 0.1, D, '#d9d3c0');
     B.b(-0.2, 0, -0.2, W + 0.4, HIGH, 0.2, wall, 2); B.b(-0.2, 0, D, W + 0.4, HIGH, 0.2, wall, 2); B.b(-0.2, 0, 0, 0.2, HIGH, D, wall, 2);
-    B.b(W, 0, 0, 0.2, HIGH, MR.door0, wall, 2); B.b(W, 0, MR.door1, 0.2, HIGH, D - MR.door1, wall, 2); B.b(W, 2.25, MR.door0, 0.2, HIGH - 2.25, MR.door1 - MR.door0, wall, 2);
-    for (const z of [MR.door0 - 0.08, MR.door1]) B.b(W - 0.04, 0, z, 0.28, 2.33, 0.08, oak, 3); B.b(W - 0.04, 2.25, MR.door0, 0.28, 0.08, MR.door1 - MR.door0, oak, 3); B.b(W - 0.05, 2.42, 9.35, 0.04, 0.26, 0.8, '#0b2b29');
+    B.b(W, 0, 0, 0.2, HIGH, SR.door0, wall, 2); B.b(W, 0, SR.door1, 0.2, HIGH, MR.door0 - SR.door1, wall, 2); B.b(W, 2.25, SR.door0, 0.2, HIGH - 2.25, SR.door1 - SR.door0, wall, 2);
+    for (const z of [SR.door0 - 0.07, SR.door1 - 0.01]) B.b(W - 0.04, 0, z, 0.28, 2.33, 0.08, '#3a3c44'); B.b(W - 0.04, 2.24, SR.door0, 0.28, 0.08, SR.door1 - SR.door0, '#3a3c44'); B.b(W, 0, MR.door1, 0.2, HIGH, D - MR.door1, wall, 2); B.b(W, 2.25, MR.door0, 0.2, HIGH - 2.25, MR.door1 - MR.door0, wall, 2);
+    for (const z of [MR.door0 - 0.07, MR.door1 - 0.01]) B.b(W - 0.04, 0, z, 0.28, 2.33, 0.08, oak, 3); B.b(W - 0.04, 2.24, MR.door0, 0.28, 0.08, MR.door1 - MR.door0, oak, 3); B.b(W - 0.05, 2.42, 9.35, 0.04, 0.26, 0.8, '#0b2b29');
     { // the meeting room
       const w = '#b7c3c0', L = MR.x1 - MR.x0, T = MR.z1 - MR.z0; B.b(MR.x0 - 0.2, -0.1, MR.z0, L + 0.2, 0.1, T, '#7a4038', 1); B.b(MR.x0, HIGH, MR.z0, L, 0.1, T, '#e4e2d8');
       B.b(MR.x0, 0, MR.z0 - 0.2, L, HIGH, 0.2, w, 2); B.b(MR.x0, 0, MR.z1, L, HIGH, 0.2, w, 2); B.b(MR.x1, 0, MR.z0, 0.2, HIGH, T, w, 2);
@@ -78,7 +82,7 @@
       for (const [x, z, yaw] of CHAIRS) { const bx = -Math.sin(yaw), bz = -Math.cos(yaw); B.b(x - 0.24, 0.3, z - 0.24, 0.48, 0.07, 0.48, '#33353c'); B.b(x - 0.04, 0, z - 0.04, 0.08, 0.3, 0.08, '#8c8c94'); B.b(x + bx * 0.3 - (Math.abs(bx) > 0.5 ? 0.03 : 0.24), 0.37, z + bz * 0.3 - (Math.abs(bz) > 0.5 ? 0.03 : 0.24), Math.abs(bx) > 0.5 ? 0.06 : 0.48, 0.55, Math.abs(bz) > 0.5 ? 0.06 : 0.48, '#33353c'); }
       B.b(22.5, 1.05, MR.z0, 2.4, 1.4, 0.05, '#1c1d22'); for (const z of [8.6, 11.2]) B.b(23, HIGH - 0.05, z, 1.4, 0.05, 0.3, '#fffbe6', 0, 0.8);
     }
-    for (const [x, z, w, d] of [[0, 0, W, 0.05], [0, D - 0.05, W, 0.05], [0, 0, 0.05, D], [W - 0.05, 0, 0.05, MR.door0], [W - 0.05, MR.door1, 0.05, D - MR.door1]]) { B.b(x, 0, z, w, 0.14, d, '#7d745f'); B.b(x, 0.95, z, w, 0.05, d, '#a89d7f'); }
+    for (const [x, z, w, d] of [[0, 0, W, 0.05], [0, D - 0.05, W, 0.05], [0, 0, 0.05, D], [W - 0.05, 0, 0.05, SR.door0], [W - 0.05, SR.door1, 0.05, MR.door0 - SR.door1], [W - 0.05, MR.door1, 0.05, D - MR.door1]]) { B.b(x, 0, z, w, 0.14, d, '#7d745f'); B.b(x, 0.95, z, w, 0.05, d, '#a89d7f'); }
     for (const z of [3, 7, 11]) for (const x of [4, 9, 14]) B.b(x, HIGH - 0.05, z, 2.2, 0.05, 0.3, '#fffbe6', 0, 0.8);
     // desks: they sit north of theirs and look at you
     for (const { x, z } of DESKS) {
@@ -100,7 +104,11 @@
     B.b(0, 1, 8.6, W0, 1.3, 2, '#8c8c94'); B.b(0, 1.05, 8.65, W0 + 0.01, 1.2, 1.9, '#f4f6f4');
     B.b(0, 0, DOOR.z - 0.6, W0, 2.2, 1.2, '#6b4429', 3); B.b(0, 0.05, DOOR.z - 0.52, W0 + 0.02, 2.05, 1.04, '#8a5a3a', 3); B.b(0.05, 1, DOOR.z + 0.35, 0.05, 0.06, 0.08, '#e6c35c'); B.b(0.02, 0, DOOR.z - 0.6, 1.1, 0.015, 1.2, '#4b3a2a');
     B.b(0, 1.2, 13, W0, 0.24, 0.16, '#f4f1e4'); B.b(W0, 1.28, 13.05, 0.03, 0.08, 0.06, '#c93b2e');                              // the light switch
-    B.b(18.9, 0, 2.2, 1.1, 2.3, 1.6, '#26272c'); for (let i = 0; i < 6; i++) B.b(18.86, 0.25 + i * 0.33, 2.3, 0.05, 0.22, 1.4, '#3a3c44'); solid(18.9, 2.2, 1.1, 1.6);
+    { // the server room: grey, cool, with a raised floor
+      const w = '#465264', L = SR.x1 - SR.x0, T = SR.z1; B.b(SR.x0 - 0.2, -0.1, 0, L + 0.2, 0.1, T, '#39424f'); for (let i = 1; i < 12; i++) B.b(SR.x0, 0, i * 0.6 - 0.31, L, 0.004, 0.02, '#2b323d'); for (let i = 1; i < 12; i++) B.b(SR.x0 + i * 0.6, 0, 0, 0.02, 0.004, T, '#2b323d');
+      B.b(SR.x0, HIGH, 0, L, 0.1, T, '#2f3641'); B.b(SR.x0, 0, -0.2, L, HIGH, 0.2, w); B.b(SR.x1, 0, 0, 0.2, HIGH, T, w); B.b(SR.x0, 0, SR.z1, L, HIGH, 0.02, w); B.b(SR.x0, 2.75, 2.9, L, 0.12, 0.5, '#59616d'); B.b(SR.x0 + 0.3, 2.68, 3.05, L - 0.6, 0.04, 0.06, '#7ab8ff', 0, 1);
+      B.b(23.2, 0, 2.95, 1.3, 0.95, 0.5, '#33363e'); B.b(23.25, 0.95, 2.95, 1.2, 0.04, 0.5, '#5a5f6e'); B.b(23.5, 0.99, 3.1, 0.7, 0.45, 0.06, '#1c1d22'); solid(23.2, 2.95, 1.3, 0.5);   // the console: who works on what
+    }
     B.b(18.8, 0, 6.8, 1.2, 0.9, 1.7, '#efeadb'); B.b(18.8, 0.9, 6.8, 1.2, 0.05, 1.7, '#7d745f', 3); B.b(19.2, 0.95, 7, 0.5, 0.55, 0.5, '#2b2d3a'); B.b(19.14, 1.02, 7.1, 0.1, 0.1, 0.3, '#8c8c94'); solid(18.8, 6.8, 1.2, 1.7);
     for (let i = 0; i < 3; i++) B.b(19.15, 0.95, 7.75 + i * 0.2, 0.12, 0.13, 0.12, ['#f4f1e4', '#6fb7e8', '#e8892e'][i]);
     B.b(18.6, 0, 11, 1.1, 0.42, 3, '#6f3d3b'); B.b(19.55, 0, 11, 0.4, 0.95, 3, '#8f5450'); B.b(18.6, 0, 10.8, 1.3, 0.6, 0.22, '#8f5450'); B.b(18.6, 0, 14, 1.3, 0.6, 0.22, '#8f5450'); solid(18.6, 10.8, 1.4, 3.4);
@@ -139,7 +147,7 @@
   const GOODS_SOLID = { fish: [17.9, 5, 0.5, 1.2], juke: [16.6, 14.9, 1, 0.7] };
 
   // ------------------------------------------------------------------ state
-  const S = { rev: 0, boot: '', loaded: false, okAt: 0, sessions: [], needs: [], asks: [], game: null, full: null, owner: 'boss', version: '', log: new Map() };
+  const S = { rev: 0, boot: '', loaded: false, okAt: 0, sessions: [], needs: [], asks: [], game: null, full: null, owner: 'boss', version: '', log: new Map(), racks: { on: false, ok: false, rev: -1, groups: [] } };
   const you = { x: 10, z: 14.9, yaw: 0, pitch: -0.08, step: 0, fast: 0 };
   let hold = null;                 // what you carry: {kind: 'job'|'done'|'mug'|'can'|'cat', …}
   let playing = false, target = null, closing = 0, party = 0;
@@ -191,6 +199,7 @@
       Object.assign(S, { boot: j.boot, version: j.version, rev: j.rev, okAt: now(), sessions: j.sessions || [], needs: j.needs || [], asks: j.asks || [], guard: j.guard, loaded: true });
       if (j.game) S.game = Object.assign({}, S.full || {}, j.game);
       staff(first); dress();
+      if (j.racks && j.racks.on && (j.racks.rev !== S.racks.rev || j.racks.ok !== S.racks.ok)) loadRacks();
       for (const ev of j.events || []) if (['post', 'peer', 'reply'].includes(ev.kind) && ev.from && ev.from.sid) S.log.set(ev.id, ev);
       if (S.log.size > 900) for (const k of [...S.log.keys()].slice(0, 300)) S.log.delete(k);
       if (!first) for (const ev of j.events || []) if (ev.ts > since - 1500) happen(ev);
@@ -220,6 +229,14 @@
     return { x: 16.6 - (fnv(p.sid) % 5) * 0.8, z: 10.9, yaw: Math.PI, y: 0, stand: true };
   }
   const meeting = () => (S.game && S.game.meeting) || null;
+  /** The status page's groups, twelve services to a rack, ten racks at most. */
+  function racks() {
+    const out = [];
+    for (const g of S.racks.groups) for (let i = 0; i < g.items.length; i += RACK_N) if (out.length < RACKS.length) out.push({ at: RACKS[out.length], name: g.name + (g.items.length > RACK_N ? ' ' + (i / RACK_N + 1) : ''), items: g.items.slice(i, i + RACK_N) });
+    return out;
+  }
+  const downs = () => S.racks.ok ? S.racks.groups.flatMap(g => g.items.filter(i => i.state === 'down')) : [];
+  async function loadRacks() { try { const r = await fetch('/api/racks', { cache: 'no-store' }); if (!r.ok) return; const j = await r.json(), before = downs().length, known = S.racks.rev >= 0; Object.assign(S.racks, j); dressed = ''; dress(); const d = downs(); if (known && d.length > before) note(d[0].name + ' went down. The server room is red.', 7000); } catch (e) { /* the next poll asks again */ } }
   function staff(first) {
     assignShirts(S.sessions);
     const here = new Set(S.sessions.map(s => s.sid));
@@ -305,7 +322,7 @@
   let dressed = '';
   /** Everything that changes now and then: folders, papers on the board, screens, lamps, what the shop brought. */
   function dress() {
-    const g = S.game, sig = JSON.stringify([g && g.owned, g && g.dry, wet.size, S.full && S.full.cards.map(c => c.id), hold && hold.id, g && g.today, S.full && S.full.jobs && S.full.jobs.list.length, [...people.values()].map(p => [p.desk, stateOf(p), (p.s.activity || {}).kind]), guard(), S.game && S.game.closed && 1, hour | 0, meeting() && meeting().ts]);
+    const g = S.game, sig = JSON.stringify([g && g.owned, g && g.dry, wet.size, S.full && S.full.cards.map(c => c.id), hold && hold.id, g && g.today, S.racks.rev, S.full && S.full.jobs && S.full.jobs.list.length, [...people.values()].map(p => [p.desk, stateOf(p), (p.s.activity || {}).kind]), guard(), S.game && S.game.closed && 1, hour | 0, meeting() && meeting().ts]);
     if (sig === dressed) return; dressed = sig;
     const B = new Boxes(), G = new Boxes(), D2 = new Boxes(), t = trays();
     for (const [i, d] of DESKS.entries()) {
@@ -319,7 +336,12 @@
     const jobs = S.full && S.full.jobs && S.full.jobs.on ? S.full.jobs.list : [];
     jobs.slice(0, 40).forEach((j, i) => { const c = j.state === 'yours' ? '#ff9a8a' : ['#f7e36b', '#ffffff', '#bfe3f2'][i % 3]; B.b(0.045, 2.02 - Math.floor(i / 10) * 0.3, 7.62 - (i % 10) * 0.275, 0.008, 0.22, 0.2, c, 0, 0.35); B.b(0.05, 2.21 - Math.floor(i / 10) * 0.3, 7.71 - (i % 10) * 0.275, 0.015, 0.03, 0.03, '#c93b2e'); });
     const n = Math.min(25, doneToday()); for (let i = 0; i < n; i++) B.b(0.045, 1.95 - Math.floor(i / 10) * 0.3, 10.35 - (i % 10) * 0.16, 0.006, 0.2, 0.03, i % 5 === 4 ? '#c93b2e' : '#1b1b1b');
-    B.b(19.2, 2.3, 2.85, 0.3, 0.16, 0.3, guard(), 0, 0.9); for (let i = 0; i < 6; i++) for (let k = 0; k < 3; k++) B.b(18.85, 0.33 + i * 0.33, 2.45 + k * 0.14, 0.02, 0.05, 0.05, fnv(i + 'k' + k) % 4 ? '#4dff7a' : '#1f5130', 0, 1);
+    B.b(19.9, 2.42, 2.8, 0.12, 0.16, 0.3, guard(), 0, 0.9);   // over the door: Network Guard
+    B.b(23.56, 1.04, 3.16, 0.58, 0.34, 0.01, '#0f2a3a', 0, 1); for (let i = 0; i < 4; i++) B.b(23.62, 1.3 - i * 0.07, 3.17, 0.12 + (fnv('c' + i) % 5) * 0.07, 0.025, 0.01, '#8fd0e8', 0, 1);
+    for (const r of racks()) {   // one case per rack, one slot per service
+      const s = r.at.yaw ? -1 : 1, f = r.at.z + s * 0.36; B.b(r.at.x - 0.5, 0, r.at.z - 0.36, 1, 2.2, 0.72, '#24262c'); if (!r.at.in) { r.at.in = true; solid(r.at.x - 0.5, r.at.z - 0.36, 1, 0.72); }
+      r.items.forEach((it, i) => { const y = 1.98 - i * 0.162, down = it.state === 'down', c = down ? '#ff3b2e' : it.state === 'up' ? '#4dff7a' : '#5a5f6e', z = f + (s > 0 ? 0 : -0.02); B.b(r.at.x - 0.44, y, z, 0.88, 0.13, 0.02, down ? '#5a2420' : '#3a3d47'); B.b(r.at.x - 0.38, y + 0.045, f + (s > 0 ? 0.02 : -0.03), 0.05, 0.04, 0.01, c, 0, 1); for (let k = 0; k < 4; k++) B.b(r.at.x + 0.05 + k * 0.08, y + 0.05, f + (s > 0 ? 0.02 : -0.03), 0.05, 0.03, 0.01, it.state === 'up' && fnv(it.name + k) % 3 ? '#2f7a4a' : '#22252c', 0, it.state === 'up' ? 0.8 : 0); });
+    }
     if (meeting()) { B.b(22.58, 1.12, MR.z0 + 0.05, 2.24, 1.26, 0.01, '#0f2a3a', 0, 1); for (let i = 0; i < 6; i++) B.b(22.7, 2.2 - i * 0.17, MR.z0 + 0.06, 0.5 + (fnv('s' + i) % 9) * 0.16, 0.06, 0.008, i ? '#8fd0e8' : '#ffd23f', 0, 1); folder(B, 23.55, 0.77, 9.8, '#d9b45c'); }
     set('stuff', B);
     set('leaves', leaves(g && g.dry && wet.size < PLANTS.length));
@@ -358,7 +380,8 @@
     const mt = meeting();
     if (!hold || hold.kind === 'job') add(MR.x, 0.85, MR.z, 1.05, hold ? `Put ${hold.job.id} on the table: call a meeting` : mt ? 'The meeting: ' + clip(mt.topic, 50) : 'Call a meeting', () => hold || !mt ? callMeeting() : minutes(), 3.3);
     if (mt) add(23.7, 1.7, MR.z0, 1.1, 'What came out so far', minutes, 4);
-    add(19, 1.3, 3, 0.8, 'The servers: who works on what', rack);
+    add(23.85, 1.15, 3.2, 0.7, 'The console: who works on what', rack);
+    for (const r of racks()) { const d = r.items.filter(i => i.state === 'down').length; add(r.at.x, 1.25, r.at.z, 0.62, r.name + (d ? `: ${d} down` : !S.racks.ok ? ': no news' : ': all fine'), () => openRack(r)); }
     add(0.05, 1.3, 13.08, 0.24, g && g.closed ? 'The day is closed' : 'Lights out: close the day', closeDay);
     if (g && (g.owned || []).includes('juke')) add(17.1, 0.9, 14.9, 0.5, 'Play a tune', tune);
     if (!hold && ((g && g.owned) || []).includes('fish')) add(17.9, 1, 5.6, 0.5, 'Tap the glass', () => note('Three fish look at you. They have no questions.'));
@@ -515,6 +538,14 @@
     const list = S.sessions.flatMap(s => (s.claims || []).map(c => `${c.system}: ${s.label}${c.why ? ', ' + c.why : ''}`)), g = S.guard || {}, f = (g.on && g.findings) || [];
     show('The servers', el('b', '', 'Reserved right now'), el('div', 'paper', list.join('\n') || 'Nothing. Nobody has reserved a system.'), g.on && el('b', '', 'Network Guard'), g.on && el('div', 'paper', !g.ok ? 'Does not answer right now.' : f.length ? f.map(x => x.sev + ': ' + x.text).join('\n') : 'Nothing open.'), row(g.page && link('Open the guard', g.page), el('span', 'sp'), btn('Close', hide)));
   }
+  function openRack(r) {
+    const ol = el('ol'), word = { up: 'runs', down: 'is down', off: 'not watched right now' }, bad = r.items.filter(i => i.state === 'down'), out = el('div', 'm');
+    for (const i of [...bad, ...r.items.filter(i => i.state !== 'down')]) { const li = el('li'); li.style.padding = '4px 9px'; li.append(document.createTextNode(i.state === 'down' ? '🔴 ' : i.state === 'up' ? '🟢 ' : '⚪ '), el('b', '', i.name), el('span', 'm', ' ' + word[i.state] + (i.since ? ', since ' + ago(i.since).replace(' ago', '') : ''))); ol.append(li); }
+    const free = [...people.values()].filter(p => p.s.sendable && !p.leaving).sort((a, b) => (a.s.status === 'busy') - (b.s.status === 'busy')), who = el('select'); who.setAttribute('aria-label', 'Who goes'); for (const p of free) { const o = el('option', '', p.s.label + (p.s.status === 'busy' ? ' (working)' : '')); o.value = p.sid; who.append(o); }
+    S.looked = S.racks.rev;
+    show(r.name, !S.racks.ok && el('p', 'err', 'The status page does not answer right now. This is the last I know.'), ol, bad.length && free.length && el('div', 'm', 'Send somebody to look. You read the words before they go out.'),
+      row(bad.length && free.length && who, el('span', 'sp'), btn('Close', hide), bad.length && free.length && btn('Send them…', () => speak(people.get(who.value), RULES.lookAt(bad.map(i => i.name))), 'go')), out);
+  }
   function closeDay() {
     const g = S.game; if (!g) return; if (g.closed) return note('Today is closed. See you tomorrow.');
     const l = g.lights, n = Object.values(l).filter(Boolean).length, line = (ok, t) => el('div', ok ? '' : 'm', (ok ? '🟢 ' : '🟠 ') + t);
@@ -529,7 +560,7 @@
   // ------------------------------------------------------------------ you
   const keys = new Set(), stick = { x: 0, y: 0 }; let touch = false, mouse = null, drag = null;
   const eyeY = () => 1.62 + (CALM ? 0 : Math.sin(you.step * 5.2) * 0.022);
-  const roomy = (x, z, r) => (x > r + 0.05 && z > r + 0.05 && x < W - r - 0.05 && z < D - r - 0.05) || (x > W - 1 && x < MR.x0 + 1 && z > MR.door0 + r && z < MR.door1 - r) || (x > MR.x0 + r + 0.05 && x < MR.x1 - r - 0.05 && z > MR.z0 + r + 0.05 && z < MR.z1 - r - 0.05);
+  const roomy = (x, z, r) => (x > r + 0.05 && z > r + 0.05 && x < W - r - 0.05 && z < D - r - 0.05) || (x > W - 1 && x < MR.x0 + 1 && ((z > MR.door0 + r && z < MR.door1 - r) || (z > SR.door0 + r && z < SR.door1 - r))) || (x > SR.x0 + r + 0.05 && x < SR.x1 - r - 0.05 && z > r + 0.05 && z < SR.z1 - r - 0.05) || (x > MR.x0 + r + 0.05 && x < MR.x1 - r - 0.05 && z > MR.z0 + r + 0.05 && z < MR.z1 - r - 0.05);
   const blocked = (x, z, r = 0.27) => !roomy(x, z, r) || solids.some(s => x > s[0] - r && x < s[2] + r && z > s[1] - r && z < s[3] + r) || (r > 0.25 && [...people.values()].some(p => Math.hypot(x - p.x, z - p.z) < r + 0.2 && Math.hypot(x - p.x, z - p.z) < Math.hypot(you.x - p.x, you.z - p.z)));
   function walk(dt) {
     if (!playing || box.open) return;
@@ -576,6 +607,7 @@
   function nextStop() {
     const c = S.asks[0] || S.needs[0], g = S.game; if (!g) return null;
     if (c && people.get(c.sid)) { const p = people.get(c.sid); return { x: p.x, z: p.z, text: p.s.label + ' wants a word' }; }
+    if (downs().length) { const r = racks().find(k => k.items.some(i => i.state === 'down')); if (r && !(S.looked === S.racks.rev)) return { x: r.at.x, z: r.at.z, text: downs()[0].name + ' is down' }; }
     if (hold && hold.kind === 'done') return { x: 11, z: 13.2, text: 'stamp it at your desk' };
     const t = [...trays()].map(([k, l]) => ({ x: k === 'you' ? 11 : DESKS[k].x + 0.6, z: k === 'you' ? 13.2 : DESKS[k].z, n: l.length, k })).sort((a, b) => Math.hypot(a.x - you.x, a.z - you.z) - Math.hypot(b.x - you.x, b.z - you.z))[0];
     if (t) return { x: t.x, z: t.z, text: `${t.n} finished ${t.n === 1 ? 'folder' : 'folders'}` + (t.k === 'you' ? ' on your desk' : '') };
@@ -649,6 +681,7 @@
     if (night && !closed) for (const z of [3.1, 7.1, 11.1]) for (const x of [5.1, 10.1, 15.1]) lights.push([x, 2.7, z, 1.7, '#ffe2b0']);
     if (night && !closed) for (const z of [8.7, 11.3]) lights.push([23.7, 2.7, z, 1.7, '#ffe2b0']);
     for (const p of people.values()) { if (p.desk < 0 || p.path.length || p.meet >= 0) continue; const st = stateOf(p), d = DESKS[p.desk]; if (st === 'busy' || st === 'shell') lights.push([d.x - 0.4, 1.1, d.z - 0.5, night ? 0.9 : 0.35, '#9fd4ff']); else if ((st === 'need' || st === 'asks') && (CALM || t % 1.2 < 0.7)) lights.push([d.x - 0.5, 1.5, d.z, 0.9, st === 'need' ? '#ff4a38' : '#ffb000']); }
+    if (S.racks.on) { const red = downs().length > 0; if (red) { if (CALM || t % 1.4 < 0.8) lights.push([23.7, 2.4, 3.1, 2.4, '#ff2a1a'], [19.4, 2.3, 2.95, 1.1, '#ff2a1a']); } for (const x of [21.8, 25.4]) lights.push([x, 2.3, 3.1, red ? 0.4 : 1.7, '#6fb0ff']); }
     if (party > now()) ['#ff4d6d', '#4db8ff', '#4dff7a', '#c77dff'].forEach((c, i) => lights.unshift([10 + Math.cos(t * 1.4 + i * 1.6) * 5, 1.5, 7 + Math.sin(t * 1.4 + i * 1.6) * 4, 2.2, c]));
     world.begin({ x: you.x, y: eyeY(), z: you.z, yaw: you.yaw, pitch: you.pitch }, innerWidth < innerHeight ? 1.45 : 1.15, amb, lights, [0.08, 0.07, 0.06]);
     for (const k of ['room', 'sky', 'leaves', 'goods', 'stuff']) world.draw(M[k]);
@@ -667,6 +700,6 @@
 
   fetch('/api/config').then(r => r.json()).then(c => { S.owner = c.owner || 'boss'; if (c.owner) document.querySelector('#start b').textContent = 'Good to see you, ' + c.owner + '.'; }).catch(() => {});
   // Test hooks, and handy in the console.
-  window.floor = { S, you, people, drawn: () => drawn, fresh() { handyAt = 0; }, happen, stop: nextStop, onRound: () => round, meeting, chairs: CHAIRS, begin, use, drop, things, hide, holding: () => hold, target: () => target && target.text, stand(x, z, yaw = 0, pitch = 0) { Object.assign(you, { x, z, yaw, pitch }); }, face(x, y, z) { you.yaw = Math.atan2(x - you.x, -(z - you.z)); you.pitch = Math.atan2(y - 1.62, Math.hypot(x - you.x, z - you.z)); }, blocked };
+  window.floor = { S, you, people, racks, loadRacks, drawn: () => drawn, fresh() { handyAt = 0; }, happen, stop: nextStop, onRound: () => round, meeting, chairs: CHAIRS, begin, use, drop, things, hide, holding: () => hold, target: () => target && target.text, stand(x, z, yaw = 0, pitch = 0) { Object.assign(you, { x, z, yaw, pitch }); }, face(x, y, z) { you.yaw = Math.atan2(x - you.x, -(z - you.z)); you.pitch = Math.atan2(y - 1.62, Math.hypot(x - you.x, z - you.z)); }, blocked };
   poll(); requestAnimationFrame(frame);
 })();

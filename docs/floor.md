@@ -19,9 +19,15 @@ http://127.0.0.1:8796/floor.html, or *Walk in* (**W**) in the flat office. The s
 - **The phone** on your desk rings through to the first who waits, the **megaphone** reaches everybody, the **catalogue** is the shop, the **light switch** by the door closes the day.
 - Coffee, high fives, *Good work!* and the cat are for the mood. They stay in the room and send nothing.
 
+## The server room
+
+Set `PARTY_LINE_RACKS` to a status page of [Uptime Kuma](https://github.com/louislam/uptime-kuma), or of anything that answers like one, and the room behind the grey door fills with racks: `PARTY_LINE_RACKS=http://<host>:3001/api/status-page/<name> ./install.sh`. Each group of the page is a rack, each service a slot, twelve to a rack and ten racks at most. Party Line reads the page once a minute and does nothing else with it.
+
+When something is down, its slot and the room turn red, and your round leads you there. Use the rack for the list, and *Send them…* asks somebody to have a look: to read first, and to tell you what they would do. The console in the middle says which systems the sessions have reserved.
+
 ## Your round
 
-*Start your round* leads you from one thing to the next with the arrow at the top: whoever wants a word, then finished folders, then the plants. Then it is over and says so. *Just walk in* leaves you alone. When half an hour or more has passed, the first window also says what got finished since you were last here.
+*Start your round* leads you from one thing to the next with the arrow at the top: whoever wants a word, then what is down in the server room, then finished folders, then the plants. Then it is over and says so. *Just walk in* leaves you alone. When half an hour or more has passed, the first window also says what got finished since you were last here.
 
 People look the same here and in the flat office. They walk in through the door, type while they work (the colour of the screen says at what), sleep when they have been idle for long, and move to the couch after two hours. When one writes to another, they get up, walk over and say it; if they can't, the message flies across the room as a paper plane. A session's running subagents stand beside its desk, three at most, smaller than the rest.
 

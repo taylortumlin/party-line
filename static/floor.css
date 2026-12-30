@@ -30,6 +30,7 @@ html,body{height:100%;margin:0;overflow:hidden;background:#14110d;color:#000;fon
 .box .paper b{display:block;margin-top:5px}
 .box textarea{font:inherit;width:100%;min-height:64px;border:0;padding:6px 8px;box-shadow:inset 1px 1px #808080,inset -1px -1px #fff,inset 2px 2px #000;resize:vertical}
 .box ol{list-style:none;margin:0;padding:2px;background:#fff;max-height:46vh;overflow:auto;box-shadow:inset 1px 1px #808080,inset -1px -1px #fff}
+.box select{font:inherit;padding:5px;max-width:60%}
 .box input{font:inherit;width:100%;border:0;padding:6px 8px;box-shadow:inset 1px 1px #808080,inset -1px -1px #fff,inset 2px 2px #000}
 .box ol button[aria-pressed=true]{background:#dfe8ff}.box ol li+li{border-top:1px solid #eee}
 .box ol button{display:block;width:100%;text-align:left;background:#fff;box-shadow:none;border-bottom:1px solid #ddd}.box ol button:hover:not(:disabled){background:#000080;color:#fff}.box ol button:hover:not(:disabled) .m{color:#fff}

@@ -19,6 +19,7 @@ canned reply, so you can see a message go out, get read, and get answered.
                 then stop. Needs Google Chrome (or Chromium); set PARTY_LINE_CHROME to its binary.
   --crowd N     N more quiet sessions, to see the room grow (default 0)
   --frame SITE  let this one site show the office in a frame (PARTY_LINE_FRAME)
+  --down NAMES  services on the pretend status page that are down (Search,Mail)
   --rich        everything in the shop is bought already
   --keep        leave the sandbox folder behind when the demo stops (its path is printed)
 
@@ -85,6 +86,9 @@ CAST = [
 ]
 
 CROWD = ["Search ranking", "Billing export", "Image resizer", "Mobile login", "Log cleanup", "Price rounding"]
+
+MACHINES = [("Machines", ["alpha", "bravo", "charlie"]),
+            ("Services", ["Website", "Shop", "Search", "Mail", "Login", "Payments", "Images", "Database", "Cache", "Queue", "Reports", "Backups", "Wiki", "Chat", "Builds"])]
 
 # What the pretend jobs command prints (PARTY_LINE_JOBS).
 DEMO_JOBS = [
@@ -311,6 +315,27 @@ class Demo:
             if p["sock"]:
                 self.listen(p)
 
+    def status_page(self):
+        """A pretend status page in Uptime Kuma's format, for the server room of the walk-in office."""
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        ids = [(n, k) for n, (_, names) in enumerate(MACHINES) for k in names]
+        page = {"publicGroupList": [{"name": g, "monitorList": [{"id": ids.index((n, k)), "name": k} for k in names]} for n, (g, names) in enumerate(MACHINES)]}
+        beat = lambda name: [{"status": 0 if name in self.args.down.split(",") else 1, "time": time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(time.time() - 60 * i))} for i in (9, 5, 1)]
+
+        class Page(BaseHTTPRequestHandler):
+            def do_GET(self):
+                body = json.dumps({"heartbeatList": {str(i): beat(k) for i, (_, k) in enumerate(ids)}} if "/heartbeat/" in self.path else page).encode()
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *a):
+                pass
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), Page)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        return "http://127.0.0.1:%d/api/status-page/demo" % srv.server_address[1]
+
     def delivery(self, mid, text):
         return ("Another Claude session sent a message:\n\n[Party Line #%s] Message from %s, typed in Party Line "
                 "(the agent chatroom on this Mac). Sent to you.\n\n%s" % (mid, self.owner, text))
@@ -437,7 +462,7 @@ class Demo:
             "PARTY_LINE_RELAY": "0", "PARTY_LINE_CLAUDE": "/usr/bin/false",
             "PARTY_LINE_BIN": "/usr/bin/false", "PARTY_LINE_DIGEST_AT": "",
             "PARTY_LINE_GUARD_URL": "", "PARTY_LINE_GUARD_PAGE": "", "PARTY_LINE_NOTIFY": "",
-            "PARTY_LINE_TS_HOST": "", "PARTY_LINE_TS_USERS": "", "PARTY_LINE_JOBS": self.jobs, "PARTY_LINE_FRAME": self.args.frame,
+            "PARTY_LINE_TS_HOST": "", "PARTY_LINE_TS_USERS": "", "PARTY_LINE_JOBS": self.jobs, "PARTY_LINE_RACKS": self.status_page(), "PARTY_LINE_FRAME": self.args.frame,
         })
         log = open(os.path.join(self.root, "server.log"), "w")
         self.server = subprocess.Popen([sys.executable, "-c", WATCHED, SERVER], cwd=REPO, env=env,
@@ -568,6 +593,7 @@ def main():
     ap.add_argument("--owner", default="Alex", help="the room owner's name (default Alex)")
     ap.add_argument("--crowd", type=int, default=0, metavar="N", help="N more quiet sessions")
     ap.add_argument("--frame", default="", metavar="SITE", help="let this one site show the office in a frame")
+    ap.add_argument("--down", default="", metavar="NAMES", help="services that are down, with commas (Search,Mail)")
     ap.add_argument("--rich", action="store_true", help="everything in the shop is bought already")
     ap.add_argument("--shots", metavar="DIR", help="take screenshots into DIR, then stop")
     ap.add_argument("--keep", action="store_true", help="keep the sandbox folder when the demo stops")
