@@ -18,6 +18,7 @@ canned reply, so you can see a message go out, get read, and get answered.
   --shots DIR   take screenshots with headless Chrome (chatroom.png, chatroom-phone.png, office.png),
                 then stop. Needs Google Chrome (or Chromium); set PARTY_LINE_CHROME to its binary.
   --crowd N     N more quiet sessions, to see the room grow (default 0)
+  --frame SITE  let this one site show the office in a frame (PARTY_LINE_FRAME)
   --rich        everything in the shop is bought already
   --keep        leave the sandbox folder behind when the demo stops (its path is printed)
 
@@ -436,7 +437,7 @@ class Demo:
             "PARTY_LINE_RELAY": "0", "PARTY_LINE_CLAUDE": "/usr/bin/false",
             "PARTY_LINE_BIN": "/usr/bin/false", "PARTY_LINE_DIGEST_AT": "",
             "PARTY_LINE_GUARD_URL": "", "PARTY_LINE_GUARD_PAGE": "", "PARTY_LINE_NOTIFY": "",
-            "PARTY_LINE_TS_HOST": "", "PARTY_LINE_TS_USERS": "", "PARTY_LINE_JOBS": self.jobs,
+            "PARTY_LINE_TS_HOST": "", "PARTY_LINE_TS_USERS": "", "PARTY_LINE_JOBS": self.jobs, "PARTY_LINE_FRAME": self.args.frame,
         })
         log = open(os.path.join(self.root, "server.log"), "w")
         self.server = subprocess.Popen([sys.executable, "-c", WATCHED, SERVER], cwd=REPO, env=env,
@@ -566,6 +567,7 @@ def main():
     ap.add_argument("--port", type=int, default=8807, help="port for the demo server (default 8807)")
     ap.add_argument("--owner", default="Alex", help="the room owner's name (default Alex)")
     ap.add_argument("--crowd", type=int, default=0, metavar="N", help="N more quiet sessions")
+    ap.add_argument("--frame", default="", metavar="SITE", help="let this one site show the office in a frame")
     ap.add_argument("--rich", action="store_true", help="everything in the shop is bought already")
     ap.add_argument("--shots", metavar="DIR", help="take screenshots into DIR, then stop")
     ap.add_argument("--keep", action="store_true", help="keep the sandbox folder when the demo stops")

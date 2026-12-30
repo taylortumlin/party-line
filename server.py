@@ -190,7 +190,7 @@ RELAY_MODEL = os.environ.get("PARTY_LINE_RELAY_MODEL", "haiku")
 # that may show the office inside a page of its own.
 JOBS_CMD = os.path.expanduser(os.environ.get("PARTY_LINE_JOBS", "").strip())
 FRAME_ORIGIN = os.environ.get("PARTY_LINE_FRAME", "").strip().rstrip("/")
-if not re.fullmatch(r"https://[a-z0-9.-]+(?::\d{1,5})?", FRAME_ORIGIN):
+if not re.fullmatch(r"(?:https://[a-z0-9.-]+|http://(?:127\.0\.0\.1|localhost))(?::\d{1,5})?", FRAME_ORIGIN):
     FRAME_ORIGIN = ""
 
 

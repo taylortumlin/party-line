@@ -217,7 +217,7 @@ class MovesOverHttpTest(unittest.TestCase):
 
     def test_only_one_plain_https_site_can_be_named(self):
         for value, want in (("https://app.example.com", "https://app.example.com"), ("https://app.example.com/", "https://app.example.com"),
-                            ("https://a.test:8443", "https://a.test:8443"), ("*", None), ("https://*.example.com", None), ("http://a.test", None),
+                            ("https://a.test:8443", "https://a.test:8443"), ("http://127.0.0.1:8095", "http://127.0.0.1:8095"), ("*", None), ("https://*.example.com", None), ("http://a.test", None), ("http://localhost.evil.test", None),
                             ("https://a.test https://b.test", None), ("https://a.test; script-src *", None), ("", None)):
             env = dict(os.environ, PARTY_LINE_FRAME=value)
             code = "import server; print(server.config()['frame']); print(server.CSP.split('frame-ancestors ')[1])"

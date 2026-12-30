@@ -62,6 +62,6 @@
 .ware:disabled:not(.owned){opacity:.55}
 .ware.owned{background:#d5e6d3}
 .rank{color:#7a5a00!important}
-html.framed .title{display:none}
+html.framed #title{display:none}
 @media (max-width:430px){.lampb{padding:14px 4px 10px}.dlg .b{min-height:32px}.jack .hole{width:28px;height:28px}.sb{height:124px}}
 @media (prefers-reduced-motion:reduce){.fcard.stamped::after{transition:none}}

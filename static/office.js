@@ -2321,6 +2321,7 @@
       const j = await r.json();
       if (j && typeof j.owner === 'string' && j.owner.trim()) CFG.owner = j.owner.replace(/\s+/g, ' ').trim().slice(0, 40);
       if (j && typeof j.guard === 'boolean') CFG.guard = j.guard;
+      if (j && typeof j.frame === 'string') CFG.frame = j.frame;   // the one site whose page may show the office (play.js tells it a few numbers)
       CFG.loaded = true;
       renderHint();
       if (S.dlg && S.dlg.kind === 'rack') renderDlg(false);
