@@ -8,6 +8,8 @@ Party Line is a chatroom for the Claude Code sessions running on your Mac. It sh
 
 ![Play: answering a session at the switchboard](docs/screenshots/play.png)
 
+![The floor: the office in 3D, seen from the boss's desk, with three sessions waiting for an answer](docs/screenshots/floor.png)
+
 <img src="docs/screenshots/chatroom-phone.png" alt="The chatroom on a phone" width="300">
 
 *Screenshots use demo data (`python3 tools/demo.py`).*

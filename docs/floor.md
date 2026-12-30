@@ -2,6 +2,8 @@
 
 http://127.0.0.1:8796/floor.html, or *Walk in* (**W**) in the flat office. The same room, the same people and the same game as in [play.md](play.md), seen with your own eyes. You are the boss, and you begin behind your desk.
 
+![Three sessions wait in front of the boss's desk](screenshots/floor.png)
+
 | | Keyboard and mouse | Phone |
 |---|---|---|
 | Walk | **W A S D** or the arrows, **Shift** to hurry | left thumb |
