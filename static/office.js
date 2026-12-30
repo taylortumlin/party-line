@@ -1168,6 +1168,16 @@
   // Two sessions with one name (a restart, a second window): the one active less recently is greyed on its plate.
   // "release-notes-and-follow-ups" -> "release…w-ups": keep both ends, since names often share a start
   let tagFit = 0;   // bumped when the plate font or scale changes, so each plate re-fits its name
+  // The longest middle cut of a name that fits its plate: across it, or, on the two-line plates of a big
+  // window, down it (the text wraps, so only its height can overflow). False: not even three letters fit.
+  function fitName(nm, full) {
+    const two = root.classList.contains('big2');
+    const fits = n => { nm.textContent = cutMid(full, n); return !nm.clientWidth || (two ? nm.scrollHeight <= nm.clientHeight + 1 : nm.scrollWidth <= nm.clientWidth); };
+    if (fits(full.length)) return true;
+    let lo = 2, hi = full.length;   // lo fits (or is too short to try), hi doesn't
+    while (hi - lo > 1) { const n = (lo + hi) >> 1; if (fits(n)) lo = n; else hi = n; }
+    return lo > 2 && fits(lo);
+  }
   function cutMid(t, n) {
     if (t.length <= n) return t;
     const head = Math.ceil((n - 1) * 0.6), tail = n - 1 - head;
@@ -1211,13 +1221,11 @@
       setRect(t, [sl.x - 2, R.bottom + 1, DESK_W + 4, 5]);
       if (t._l !== w.label || t._f !== tagFit) {   // the longest middle cut of the name that fits the tab; again when the size changes
         t._l = w.label; t._f = tagFit;
-        const nm = el('span', 'n', ''), full = plateName(w);
+        const nm = el('span', 'n', '');
         t.textContent = '';
         t.append(el('i', 'dot'), nm);
         t.classList.remove('dotonly');
-        let fits = false;
-        for (let n = Math.min(full.length, 24); n >= 4; n--) { nm.textContent = cutMid(full, n); if (!nm.clientWidth || nm.scrollWidth <= nm.clientWidth) { fits = true; break; } }
-        if (!fits) t.classList.add('dotonly');   // no room for even four letters: the status square alone
+        if (!fitName(nm, plateName(w))) t.classList.add('dotonly');   // no room for a name: the status square alone
       }
     }
     for (const [k, t] of tags) if (!plated.has(k)) { t.remove(); tags.delete(k); }
@@ -2387,28 +2395,72 @@
   // centres the art in a box (--sf, the window's own scale, any fraction) that follows the window. The
   // box is bigger than the art only while the window is being resized; the shell then settles on a
   // size with no border. In a browser tab the page picks a whole scale itself.
+  // An ordinary Mac window can also be given any size from outside (zoomed, tiled, full screen): with
+  // office.free(true) the art is the biggest that fits both ways, centred, and the chat takes the rest.
+  // Bigger text (office.textSize) zooms everything around the art: --ui, whole device pixels, 1 to 3.
   const root = document.documentElement, well = stage.parentElement;
   const cssPx = (el, k) => parseFloat(getComputedStyle(el)[k]) || 0;
+  const MIN_LOG = 36;   // the least chat to leave room for (the shell has the same), times the text size
+  let wantUi = 1, ui = 1, free = false;
+  // The box of something the text size zooms, in the window's pixels. Older WebKits measure it in its own,
+  // unzoomed pixels instead, so try once which kind this is.
+  const zoomMeasured = (() => {
+    const t = el('div'); t.style.cssText = 'position:absolute;width:10px;height:1px;zoom:2';
+    document.body.appendChild(t);
+    const w = t.getBoundingClientRect().width; t.remove();
+    return w > 15;
+  })();
+  function zoomedBox(e) {
+    const r = e.getBoundingClientRect(), k = zoomMeasured || document.body.classList.contains('rolled') ? 1 : ui;   // small mode isn't zoomed
+    return { bottom: r.bottom * k, width: r.width * k, height: r.height * k };
+  }
   // Width around the art: the window's and the well's padding. The Mac app sizes its window to
   // fixedW + 180 * scale, so the scale falls out of the width.
   function fixedW() {
     return cssPx(appEl, 'paddingLeft') + cssPx(appEl, 'paddingRight') + cssPx(well, 'paddingLeft') + cssPx(well, 'paddingRight');
   }
-  let artS = 2, boxS = 2;
+  // Height around the art and the chat: the bars, borders and gaps. Added up from the parts, which
+  // overflow the window while it rolls up or down, so not taken from the window's height.
+  function chromeH() {
+    let h = cssPx(appEl, 'paddingTop') + cssPx(appEl, 'paddingBottom'), n = 0;
+    for (const c of appEl.children) {
+      if (!c.offsetParent || getComputedStyle(c).position === 'absolute') continue;
+      n++;
+      if (c === well) h += cssPx(well, 'paddingTop') + cssPx(well, 'paddingBottom');
+      else if (c !== logEl) h += zoomedBox(c).height;
+    }
+    return h + Math.max(0, n - 1) * cssPx(appEl, 'rowGap');
+  }
+  // artS: the art's scale. boxS: its box's (what would fit, any fraction). wideS: what the width alone would take.
+  let artS = 0, boxS = 2, wideS = 2;
   function fitScale() {
-    const d = window.devicePixelRatio || 1;
+    const d = window.devicePixelRatio || 1, was = artS;
+    let wellS;
     if (NATIVE) {
       if (document.body.classList.contains('rolled')) return;
-      boxS = Math.max(0.25, (innerWidth - fixedW()) / W);
+      wideS = Math.max(0.25, (innerWidth - fixedW()) / W);
+      // never so big that the bars get less room than in the smallest window (they fit 180 pixels)
+      ui = Math.max(1, Math.min(Math.round(wantUi * d), Math.floor(innerWidth / 180 * d)) / d);
+      root.style.setProperty('--ui', ui);
+      root.classList.toggle('slim', wideS / ui < 2 - 0.004);
+      root.classList.toggle('narrow', innerWidth / ui <= 430);
+      boxS = free ? Math.max(0.25, Math.min(wideS, (innerHeight - chromeH() - MIN_LOG * ui) / H)) : wideS;
       artS = Math.max(1, Math.floor(boxS * d + 0.004)) / d;
+      wellS = free && !root.classList.contains('live') ? artS : boxS;
     } else {
       const q = parseInt(new URLSearchParams(location.search).get('scale') || localStorage.getItem('plOffice.scale') || '', 10);
-      artS = boxS = q >= 1 && q <= 5 ? q : Math.max(2, Math.min(4, Math.floor((innerWidth - 30) / W)));
+      artS = boxS = wideS = wellS = q >= 1 && q <= 5 ? q : Math.max(2, Math.min(4, Math.floor((innerWidth - 30) / W)));
+      root.classList.toggle('slim', artS < 2);
+      root.classList.toggle('narrow', innerWidth <= 430);
     }
     root.style.setProperty('--s', artS);
-    root.style.setProperty('--tag-fs', Math.max(9, Math.round(artS * 2.9)) + 'px');   // plate text on whole pixels, as crisp as the art
-    tagFit++;
-    root.style.setProperty('--sf', boxS);
+    // Plate text on whole pixels, as crisp as the art. A plate is 5 art pixels high: from 13px type
+    // (about 6x) two lines fit in it, and most names show whole.
+    const two = Math.floor(artS * 5 / 2.3);
+    root.classList.toggle('big2', two >= 13);
+    root.style.setProperty('--tag-fs', (two >= 13 ? two : Math.max(9, Math.round(artS * 2.9))) + 'px');
+    if (artS !== was) tagFit++;
+    root.style.setProperty('--sf', wellS);
     root.classList.toggle('big', artS >= 3);
     root.classList.toggle('tiny', artS < 2);
     place();
@@ -2419,7 +2471,8 @@
   // --gx/--gy are relative offsets of under a pixel; they move what is drawn without changing layout.
   function place() {
     const d = window.devicePixelRatio || 1, snap = v => Math.round(v * d) / d;
-    const bx = NATIVE ? Math.max(0, snap((boxS - artS) * W / 2)) : 0, by = NATIVE ? Math.max(0, snap((boxS - artS) * H / 2)) : 0;
+    const inWell = parseFloat(root.style.getPropertyValue('--sf')) || artS;
+    const bx = NATIVE ? Math.max(0, snap((wideS - artS) * W / 2)) : 0, by = NATIVE ? Math.max(0, snap((inWell - artS) * H / 2)) : 0;
     root.style.setProperty('--bx', bx + 'px');
     root.style.setProperty('--by', by + 'px');
     const gx = parseFloat(root.style.getPropertyValue('--gx')) || 0, gy = parseFloat(root.style.getPropertyValue('--gy')) || 0;
@@ -2428,28 +2481,17 @@
     root.style.setProperty('--gy', (snap(y) - y) + 'px');
   }
   function reportSize() {
-    const r = appEl.getBoundingClientRect(), t = $('title').getBoundingClientRect();
+    const r = appEl.getBoundingClientRect(), t = zoomedBox($('title'));
     const mini = document.body.classList.contains('mini'), rolled = document.body.classList.contains('rolled');
     // small mode: its size, even while the window is still rolling up to it
     const miniW = parseFloat(getComputedStyle(root).getPropertyValue('--mini-w')) || 250;
     // small mode is the title bar plus the one-line ticker under it (.tick has a fixed height, --tick-h)
     const tickH = (parseFloat(getComputedStyle(root).getPropertyValue('--tick-h')) || 19) + (parseFloat(getComputedStyle(appEl).rowGap) || 0);
-    const miniH = Math.ceil(t.height + tickH + cssPx(appEl, 'paddingTop') + cssPx(appEl, 'paddingBottom'));
+    const miniH = Math.ceil(t.height / (rolled ? 1 : ui) + tickH + cssPx(appEl, 'paddingTop') + cssPx(appEl, 'paddingBottom'));
     const m = { type: 'size', mini, rolled, w: mini ? miniW : Math.ceil(r.width), h: mini ? miniH : Math.ceil(r.height),
-      drag: Math.ceil(t.bottom - r.top), ctl: Math.ceil($('ctl').getBoundingClientRect().width + 4),
-      s: artS, sf: boxS, dpr: window.devicePixelRatio || 1, iw: innerWidth, ih: innerHeight };
-    if (!rolled) {
-      // the chrome: the window less the art's box and the chat. Measured from the parts, which overflow
-      // the window while it rolls up or down, so not from the window's height.
-      let top = Infinity, bottom = -Infinity;
-      for (const c of appEl.children) {
-        if (!c.offsetParent || getComputedStyle(c).position === 'absolute') continue;
-        const b = c.getBoundingClientRect();
-        top = Math.min(top, b.top); bottom = Math.max(bottom, b.bottom);
-      }
-      m.fixedW = fixedW();
-      m.fixedH = bottom - top + cssPx(appEl, 'paddingTop') + cssPx(appEl, 'paddingBottom') - H * boxS - logEl.getBoundingClientRect().height;
-    }
+      drag: Math.ceil(t.bottom - r.top), ctl: Math.ceil(zoomedBox($('ctl')).width + 4 * (rolled ? 1 : ui)),
+      s: artS, sf: wideS, dpr: window.devicePixelRatio || 1, iw: innerWidth, ih: innerHeight, free, ui };
+    if (!rolled) { m.fixedW = fixedW(); m.fixedH = chromeH(); }   // the chrome: the window less the art's box and the chat
     native(m);
   }
   function relaid() { if (!document.body.classList.contains('rolled')) place(); reportSize(); }
@@ -2467,8 +2509,17 @@
   let logPinned = true;
   logEl.addEventListener('scroll', () => { logPinned = logEl.scrollHeight - logEl.scrollTop - logEl.clientHeight < 20; }, { passive: true });
   new ResizeObserver(() => { if (logPinned) logEl.scrollTop = logEl.scrollHeight; }).observe(logEl);
+  // What the Mac app sets: { textSize, free, ... }; what it doesn't know, or the page doesn't, is left alone.
+  function fromShell(o) {
+    if (!o) return;
+    if (o.textSize > 0) wantUi = Math.min(3, +o.textSize);
+    if (typeof o.free === 'boolean') free = o.free;
+  }
   // called by the Mac shell
   window.office = {
+    shell(o) { fromShell(o); fitScale(); reportSize(); },
+    textSize(z) { this.shell({ textSize: z }); },
+    free(on) { this.shell({ free: !!on }); },
     compose() { openCompose(); },
     everyone() { openEveryone(); },
     find() { openFind(); },
@@ -2675,6 +2726,7 @@
     if (shown) raf = requestAnimationFrame(drawFrame);
   }
 
+  fromShell(window.officeShell);   // the Mac app sets it before the page loads, so the first layout is already right
   fitScale();
   try { if (localStorage.getItem('plOffice.mini')) document.body.classList.add('mini', 'rolled'); } catch (e) { /* ignore */ }
   renderStatus();
