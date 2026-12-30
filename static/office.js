@@ -125,7 +125,8 @@
   const isWaiting = w => !!w && (w.status === 'waiting' || S.needs.some(n => n.sid === w.sid));
   const S = {
     rev: 0, loaded: false, sessions: [], needs: [], relay: null, events: new Map(), seen: new Set(),
-    spoken: new Set(), ok: false, failSince: 0,
+    spoken: new Set(), ok: false, failSince: 0, okAt: 0, lost: false,
+    boot: '', version: '', newVersion: '', resync: null,   // the server's run and version (see tick)
     doorUntil: 0, opUntil: 0, rackFlash: 0, dlg: null, sending: false,
   };
   const workers = new Map();
@@ -1638,7 +1639,8 @@
     const mini = document.body.classList.contains('mini');
     const need = S.needs[0], L = S.lastLine;
     let label, sid, text, kind = '';
-    if (need) { label = need.label; sid = need.sid; text = (S.needs.length > 1 ? S.needs.length + ' sessions are waiting on you: ' + S.needs.map(x => x.label).join(', ') : needText(need)); kind = 'need'; }
+    if (S.lost) { label = ''; text = 'Lost touch with Party Line at ' + $('lostAt').textContent + '. Retrying…'; }
+    else if (need) { label = need.label; sid = need.sid; text = (S.needs.length > 1 ? S.needs.length + ' sessions are waiting on you: ' + S.needs.map(x => x.label).join(', ') : needText(need)); kind = 'need'; }
     else if (L) { label = L.label; sid = L.sid; text = L.text; }
     else { label = ''; text = !S.ok ? "Party Line isn't answering." : S.loaded && !S.sessions.length ? 'No sessions yet. Open Claude Code in a terminal.' : 'Quiet so far.'; }
     const sig = [mini, label, text, kind, S.lastLine && S.lastLine.id].join('|');
@@ -2323,25 +2325,27 @@
     }
     const clock = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
     if ($('st3').textContent !== clock) $('st3').textContent = clock;
-    st2.className = c.needs ? 'need' : '';
-    st2.textContent = c.needs ? (c.needs === 1 ? '1 needs you' : c.needs + ' need you')
+    // lost touch: the count is from before the server went away, so it says so, not in alarm red
+    st2.className = c.needs && !S.lost ? 'need' : '';
+    st2.textContent = c.needs ? (S.lost ? c.needs + ' needed you then' : c.needs === 1 ? '1 needs you' : c.needs + ' need you')
       : S.relay && S.relay.live ? 'Operator in' : S.relay && S.relay.on ? 'Operator starting' : 'Operator out';
     st2.title = c.needs ? S.needs.map(x => x.label).join(', ') : 'The operator is the relay session that carries your messages';
     const mini = document.body.classList.contains('mini');
     renderTicker();
     renderHint();
-    $('tt').textContent = mini ? `📞 ${c.working} working${c.needs ? ', ' + c.needs + ' need' + (c.needs === 1 ? 's' : '') + ' you' : ''}` : '📞 Party Line office';
-    document.title = c.needs ? `(${c.needs}) Party Line office` : 'Party Line office';
+    $('tt').textContent = mini ? (S.lost ? '📞 Lost touch with Party Line' : `📞 ${c.working} working${c.needs ? ', ' + c.needs + ' need' + (c.needs === 1 ? 's' : '') + ' you' : ''}`) : '📞 Party Line office';
+    document.title = c.needs && !S.lost ? `(${c.needs}) Party Line office` : 'Party Line office';
     const needList = S.needs.map(x => ({ sid: x.sid, label: x.label }));
-    const sig = JSON.stringify([c.working, c.needs, S.ok, needList]);
-    if (sig !== lastStatus) { lastStatus = sig; native({ type: 'status', working: c.working, needs: c.needs, ok: S.ok, needList, sessions: S.sessions.length }); }
+    const lostSince = S.lost ? S.okAt || S.failSince : 0;   // as the grey room says: the last time it heard from the server
+    const sig = JSON.stringify([c.working, c.needs, S.ok, needList, lostSince, S.version]);
+    if (sig !== lastStatus) { lastStatus = sig; native({ type: 'status', working: c.working, needs: c.needs, ok: S.ok, needList, sessions: S.sessions.length, lostSince, version: S.version }); }
   }
   $('st2').addEventListener('click', () => { if (S.needs.length) openNeeds(); });
   // Small mode is body.mini; body.rolled is when it has folded to the title bar. In a browser the two go
   // together. In the Mac app the window first rolls up around the office, and folds when the shell says
   // it has finished (office.live(false)), or after a moment if the shell is too old to say.
   let rollT = 0;
-  function rollUp() { clearTimeout(rollT); document.body.classList.toggle('rolled', document.body.classList.contains('mini')); }
+  function rollUp() { clearTimeout(rollT); document.body.classList.toggle('rolled', document.body.classList.contains('mini')); drawSoon(); }
   function setMini(on) {
     document.body.classList.toggle('mini', on);
     clearTimeout(rollT);
@@ -2353,6 +2357,7 @@
     renderStatus();
     renderTicker(true);
     reportSize();
+    drawSoon();   // unfolded: the room is back on screen (folded, the frame loop stops by itself)
   }
   $('bMini').addEventListener('click', () => setMini(!document.body.classList.contains('mini')));
   $('bHide').addEventListener('click', () => native({ type: 'hide' }));
@@ -2458,7 +2463,7 @@
     set(o) {
       Object.assign(FORCE, o);
       if ('hr' in o || 'weather' in o) bgKey = '';
-      syncSessions(S.sessions); catThink(); gap = 0;
+      syncSessions(S.sessions); catThink(); drawSoon();
     },
     peek() { return [...workers.values()].map(w => ({ n: w.label.slice(0, 10), x: Math.round(w.x), y: Math.round(w.y), slot: w.slot, couch: w.couch, coat: w.coat, pose: poseOf(w), q: w.queue.length })).concat([{ cat: CAT.key, x: Math.round(CAT.x), y: Math.round(CAT.y), mode: CAT.mode }]); },
     forget(i = 0) { const w = [...workers.values()][i]; if (w) { workers.delete(w.sid); delete seats[w.sid]; } },   // it walks back in at the next poll
@@ -2473,21 +2478,30 @@
       else if (kind === 'ring') w.ringUntil = now() + 6000;
       else if (kind === 'door') S.doorUntil = now() + 4000;
       else fx(kind, o);
-      gap = 0;
+      drawSoon();
     },
     // Test hook: mean milliseconds one draw() takes over n frames.
     bench(n = 300) { const t0 = performance.now(); for (let i = 0; i < n; i++) draw(performance.now() + i * 80); return (performance.now() - t0) / n; },
     // The shell is resizing the window (a drag, or easing to a size): html.live while it lasts. At the
     // end a pending roll-up to the title bar finishes.
-    live(on) { root.classList.toggle('live', !!on); if (!on) { rollUp(); fitScale(); } },
-    // The window is hidden or covered (document.hidden can't tell for a panel that floats on top):
-    // the frame loop stops until it shows again. Polling goes on, for the menu bar's count.
+    live(on) { root.classList.toggle('live', !!on); if (!on) { rollUp(); fitScale(); } else drawSoon(); },
+    // The window is hidden or covered: the frame loop stops until it shows again. The shell says so at
+    // once; WebKit's own document.hidden follows about a second later and holds back animation frames
+    // too, so either one stops it. Polling goes on, for the menu bar's count.
     setVisible(on) {
       on = !!on;
       if (on === shown) return;
       shown = on;
-      cancelAnimationFrame(raf);   // a frame asked for before hiding would start a second loop
-      if (on) { last = 0; raf = requestAnimationFrame(loop); }
+      if (on) last = 0;
+      drawSoon();   // shown: draws now and the loop goes on; hidden: drops the frame asked for, and it stops
+    },
+    // The shell has faded the window (the mouse is away from it): the room keeps its quiet rate, 4 frames
+    // a second, unless something moves or an effect plays. Back at full strength, the usual rates return.
+    dim(on) {
+      on = !!on;
+      if (on === dimmed) return;
+      dimmed = on;
+      if (!on) drawSoon();
     },
     // Acts out a short made-up scene with the real workers. Local only: nothing is sent to anyone.
     demo() {
@@ -2506,17 +2520,45 @@
   };
 
   // ------------------------------------------------------------------ polling and the frame loop
+  // A server that takes the connection but never answers (paused, wedged, a sleeping Mac's network)
+  // counts as away after 15 s, instead of leaving the last picture up as if it were live. Away for 10 s
+  // or more, the room goes grey and says since when (body.lost), and old "needs you" counts lose their red.
+  const POLL_LIMIT = 15000, LOST_AFTER = 10000;
+  let tickT = 0, inFlight = null;   // the poll under way: { ac, t0, quiet }
   async function tick() {
+    clearTimeout(tickT); tickT = 0;
+    if (inFlight) return;   // its answer will do
+    const ac = window.AbortController ? new AbortController() : null;
+    const me = inFlight = { ac, t0: now(), quiet: false };
+    const limit = ac ? setTimeout(() => ac.abort(), POLL_LIMIT) : 0;
     try {
-      const r = await fetch('/api/poll?since=' + S.rev, { cache: 'no-store' });
+      const r = await fetch('/api/poll?since=' + S.rev, { cache: 'no-store', signal: ac ? ac.signal : undefined });
       if (!r.ok) throw new Error('HTTP ' + r.status);
       const j = await r.json();
-      S.ok = true; S.failSince = 0;
+      if (me.quiet) return;   // given up on (office.wake): a newer poll is under way
+      // An upgraded server serves a new page: load it (drafts are kept), but not under an open dialog.
+      if (j.version && S.version && j.version !== S.version) S.newVersion = j.version;
+      if (S.newVersion && reloadIfIdle()) return;
+      // A restarted server numbers its changes, and some message ids, from scratch, so "since" means
+      // nothing to it: start over from 0 (a server too old to say its run shows it by going backwards).
+      const boot = j.boot || '';
+      if ((S.loaded && boot !== S.boot) || j.rev < S.rev) { resyncFrom(boot); tickT = setTimeout(tick, 0); return; }
+      S.boot = boot;
+      if (j.version && !S.version) S.version = j.version;
+      const resync = S.resync; S.resync = null;
+      S.ok = true; S.failSince = 0; S.okAt = now(); setLost(false);
       S.needs = j.needs || []; S.relay = j.relay || null; S.guard = j.guard || null; S.sessions = j.sessions || [];
       syncSessions(S.sessions);
       const fresh = [];
       for (const ev of j.events || []) {
-        if (!S.seen.has(ev.id)) { S.seen.add(ev.id); if (S.loaded) fresh.push(ev); }
+        // after a restart, what came before the last good poll was seen already: it stays quiet, and
+        // keeps the read mark it had (some ids change, so it is also recognised by what it says)
+        const before = resync && ev.ts <= resync.at;
+        if (!S.seen.has(ev.id)) { S.seen.add(ev.id); if (S.loaded && !before) fresh.push(ev); }
+        if (before) {
+          if (!resync.unread.has(ev.id) && !resync.unread.has(evSig(ev))) S.read.add(ev.id);
+          if (ev.kind === 'reply') S.spoken.add(ev.id);
+        }
         S.events.set(ev.id, ev);
         if (ev.kind === 'reply') {
           speakReply(ev);
@@ -2529,30 +2571,75 @@
       catThink();
       if (S.events.size > 800) [...S.events.values()].sort((a, b) => a.ts - b.ts).slice(0, S.events.size - 600).forEach(e => S.events.delete(e.id));
       S.rev = j.rev;
-      if ((j.events || []).length || !S.loaded) renderLog();
+      if ((j.events || []).length || !S.loaded || resync) renderLog();
       S.loaded = true;
       if (S.dlg) renderDlg(false);
       if (!CFG.loaded) loadConfig();   // the first try failed: the server is back, so ask again
     } catch (e) {
-      console.error(e); S.ok = false; if (!S.failSince) S.failSince = now();
+      if (me.quiet) return;
+      console.error(e); S.ok = false;
+      if (!S.failSince) S.failSince = me.t0;   // from when the poll began: a timeout has waited already
+      if (now() - S.failSince >= LOST_AFTER) setLost(true);
+    } finally {
+      clearTimeout(limit);
+      if (inFlight === me) inFlight = null;
     }
     renderStatus();
-    setTimeout(tick, !S.ok ? 5000 : document.hidden ? 6000 : 2000);
+    tickT = setTimeout(tick, !S.ok ? 5000 : document.hidden ? 6000 : 2000);
+  }
+  // Poll at once (office.wake: the Mac woke from sleep). A poll begun before the sleep may never come
+  // back, so one that has run for a while is given up on, quietly, and a new one starts.
+  function pollNow() {
+    if (inFlight) {
+      if (now() - inFlight.t0 < 3000) return;
+      inFlight.quiet = true;
+      if (inFlight.ac) inFlight.ac.abort();
+      inFlight = null;
+    }
+    tick();
+  }
+  const evSig = ev => [ev.kind, ev.type || '', ev.ts, (ev.from || {}).label || '', String(ev.subject || ev.text || '').slice(0, 80)].join('|');
+  function resyncFrom(boot) {
+    const unread = new Set();
+    for (const ev of S.events.values()) if (!S.read.has(ev.id)) { unread.add(ev.id); unread.add(evSig(ev)); }
+    S.resync = { at: S.okAt || now(), unread };
+    S.boot = boot; S.rev = 0;
+    S.events.clear(); S.seen.clear(); S.read.clear();
+  }
+  function reloadIfIdle() {   // not under an open dialog or card; the next poll looks again
+    if (S.dlg || document.querySelector('.welcome')) return false;
+    location.reload();
+    return true;
+  }
+  function setLost(on) {
+    if (S.lost === on) return;
+    S.lost = on;
+    document.body.classList.toggle('lost', on);
+    if (on) $('lostAt').textContent = S.okAt ? new Date(S.okAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : 'the start';
+    renderTicker(true);
   }
   // Frame rate follows the room: 12 fps while anything moves or an effect plays, 8 while sessions are working,
-  // 4 when the room is quiet, 2 in reduced motion (the picture is static; this just catches state changes).
-  let last = 0, gap = 80, shown = true, raf = 0;
+  // 4 when the room is quiet or the window is faded (office.dim), 2 in reduced motion (the picture is static;
+  // this just catches state changes).
+  let last = 0, gap = 80, shown = true, raf = 0, frameTimer = 0, dimmed = false;
   function frameGap() {
     if (REDUCED) return 500;
     const n = now();
     if (FX.length || CAT.queue.length || CAT.hop || S.doorUntil > n || S.rackFlash > n || S.opUntil > n) return 80;
     for (const w of workers.values()) if (w.path.length || w.task || w.queue.length || w.flashUntil > n || w.ringUntil > n) return 80;
+    if (dimmed) return 250;
     for (const w of workers.values()) if (w.status === 'busy' || w.status === 'shell' || isWaiting(w)) return 125;
     return S.needs.length || weatherAt(clockDate()) !== 'clear' ? 125 : 250;
   }
-  function loop(ts) {
-    raf = requestAnimationFrame(loop);
-    if (ts - last < gap) return;
+  // One frame, then a timer for the gap and a single animation frame at its end. (Asking for an
+  // animation frame at every screen refresh, 60 or 120 a second, to draw 4 to 12 of them kept the
+  // app, WebKit and the GPU process awake for the frames it skipped.) The animation frame keeps the
+  // drawing in step with the screen, and WebKit holds it back while the page is hidden.
+  function drawFrame(ts) {
+    raf = 0;
+    if (!shown || document.body.classList.contains('rolled')) return;   // folded to the title bar: the room isn't on screen
+    const live = root.classList.contains('live');   // the shell is resizing the window: follow it at the screen's rate, as before
+    if (live && ts - last < gap) { raf = requestAnimationFrame(drawFrame); return; }
     const dt = Math.min(0.25, (ts - last) / 1000);
     last = ts;
     update(dt);
@@ -2560,6 +2647,14 @@
     draw(ts);
     syncOverlay();
     gap = frameGap();
+    if (live) raf = requestAnimationFrame(drawFrame);
+    else frameTimer = setTimeout(() => { frameTimer = 0; raf = requestAnimationFrame(drawFrame); }, gap);
+  }
+  // Draw at the next animation frame rather than at the end of the current gap: at the start, when the
+  // window shows or unfolds, and when something starts moving (an effect, a test hook).
+  function drawSoon() {
+    clearTimeout(frameTimer); cancelAnimationFrame(raf); frameTimer = raf = 0;
+    if (shown) raf = requestAnimationFrame(drawFrame);
   }
 
   fitScale();
@@ -2567,5 +2662,5 @@
   renderStatus();
   loadConfig();
   tick();
-  raf = requestAnimationFrame(loop);
+  drawSoon();
 })();

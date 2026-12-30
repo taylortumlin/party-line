@@ -852,6 +852,57 @@ class TailnetTest(unittest.TestCase):
         self.assertEqual(len(self.said), 3)
 
 
+
+class PollRunTest(unittest.TestCase):
+    """/api/poll says which run of the server answered ("boot") and its version. Revs start over in a
+    new run, so an open page that sees a new boot polls again from 0; a new version makes it reload."""
+
+    def test_boot_and_version_in_every_poll(self):
+        p = server.poll(0)
+        self.assertRegex(p["boot"], r"\A[0-9a-f]{8}\Z")
+        self.assertEqual(p["boot"], server.BOOT)
+        self.assertEqual(p["version"], server.VERSION)
+        self.assertIsInstance(p["version"], str)
+        later = server.poll(p["rev"])
+        self.assertEqual(later["boot"], p["boot"])          # the same for every poll of one run
+        self.assertEqual(later["version"], p["version"])
+        self.assertTrue({"rev", "events", "sessions", "needs", "relay", "guard", "stats"} <= set(p))   # nothing renamed
+
+    def test_each_run_has_its_own_boot(self):
+        root = tempfile.mkdtemp(prefix="party-line-boot-")
+        self.addCleanup(shutil.rmtree, root, True)
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("PARTY_LINE_", "CLAUDE_CODE_"))}
+        env.update(HOME=root, CLAUDE_CONFIG_DIR=os.path.join(root, "claude"), PARTY_LINE_DATA=os.path.join(root, "data"),
+                   PARTY_LINE_OWNER="Robin", PARTY_LINE_RELAY="0", PYTHONDONTWRITEBYTECODE="1")
+        code = "import server; print(server.BOOT, server.BOOT, server.poll(0)['boot'])"
+        boots = []
+        for _ in range(2):
+            r = subprocess.run([sys.executable, "-c", code], cwd=os.path.join(os.path.dirname(__file__), ".."),
+                               capture_output=True, text=True, env=env, timeout=60)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            a, b, c = r.stdout.split()
+            self.assertEqual(a, b)
+            self.assertEqual(a, c)                           # stable within a run
+            boots.append(a)
+        self.assertNotEqual(boots[0], boots[1])              # and new in the next one
+        self.assertNotIn(server.BOOT, boots)
+
+    def test_http(self):
+        srv = server.ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            c = HTTPConnection("127.0.0.1", srv.server_address[1], timeout=5)
+            c.request("GET", "/api/poll?since=0", headers={"Host": "127.0.0.1:%d" % server.PORT})
+            r = c.getresponse()
+            body = json.loads(r.read())
+            c.close()
+            self.assertEqual(r.status, 200)
+            self.assertEqual(body["boot"], server.BOOT)
+            self.assertEqual(body["version"], server.config()["version"])
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
 class WrapperHistoryTest(unittest.TestCase):
     """Transcripts keep the wrapper text: older ones say "Message from Taylor" (the first owner),
     newer ones the configured owner's name. Both must still be recognised as the owner's messages."""
