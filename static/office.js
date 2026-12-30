@@ -260,7 +260,7 @@
   function roomFor(list) {
     const resting = list.filter(s => s.status === 'idle' && s.updatedAt && now() - s.updatedAt > LOUNGE_MIN * 60000).length;
     const need = list.length - Math.min(COUCH_SEATS.length, resting);
-    if (need > 8) setRoom(3);
+    if (need > 8 || FORCE.rows > 2) setRoom(3);
     else if (need < 8 && ![...workers.values()].some(w => w.slot >= 8)) setRoom(2);
   }
   // What play.js (the game) plugs into the room: things to draw, to click, to say and to open.
@@ -302,7 +302,7 @@
   }
 
   // Test hooks (office.set): force the clock, the weather, idleness, statuses and activity kinds.
-  const FORCE = { hr: null, weather: null, idle: 0, status: null, acts: null, holds: 0, claims: [], item: null, helpers: 0 };
+  const FORCE = { hr: null, weather: null, idle: 0, status: null, acts: null, holds: 0, claims: [], item: null, helpers: 0, rows: 0 };
   function clockDate() {
     const d = new Date();
     if (FORCE.hr != null) d.setHours(Math.floor(FORCE.hr), Math.round((FORCE.hr % 1) * 60), 0, 0);
@@ -1157,7 +1157,7 @@
   const stage = $('stage'), over = $('over'), tipEl = $('tip');
   const hits = new Map(), bubs = new Map(), tags = new Map();
   function setRect(el, r) {
-    const v = `${r[0]},${r[1]},${r[2]},${r[3]}`;
+    const v = `${r[0]},${r[1]},${r[2]},${r[3]},${H}`;   // in percent of the room, which can grow
     if (el._r === v) return;
     el._r = v;
     el.style.left = (r[0] / W * 100) + '%'; el.style.top = (r[1] / H * 100) + '%';
@@ -1194,6 +1194,16 @@
   // Two sessions with one name (a restart, a second window): the one active less recently is greyed on its plate.
   // "release-notes-and-follow-ups" -> "release…w-ups": keep both ends, since names often share a start
   let tagFit = 0;   // bumped when the plate font or scale changes, so each plate re-fits its name
+  // The longest middle cut of a name that fits its plate: across it, or, on the two-line plates of a big
+  // window, down it (the text wraps, so only its height can overflow). False: not even three letters fit.
+  function fitName(nm, full) {
+    const two = root.classList.contains('big2');
+    const fits = n => { nm.textContent = cutMid(full, n); return !nm.clientWidth || (two ? nm.scrollHeight <= nm.clientHeight + 1 : nm.scrollWidth <= nm.clientWidth); };
+    if (fits(full.length)) return true;
+    let lo = 2, hi = full.length;   // lo fits (or is too short to try), hi doesn't
+    while (hi - lo > 1) { const n = (lo + hi) >> 1; if (fits(n)) lo = n; else hi = n; }
+    return lo > 2 && fits(lo);
+  }
   function cutMid(t, n) {
     if (t.length <= n) return t;
     const head = Math.ceil((n - 1) * 0.6), tail = n - 1 - head;
@@ -1238,13 +1248,11 @@
       setRect(t, [sl.x - 2, R.bottom + 1, DESK_W + 4, 5]);
       if (t._l !== w.label || t._f !== tagFit) {   // the longest middle cut of the name that fits the tab; again when the size changes
         t._l = w.label; t._f = tagFit;
-        const nm = el('span', 'n', ''), full = plateName(w);
+        const nm = el('span', 'n', '');
         t.textContent = '';
         t.append(el('i', 'dot'), nm);
         t.classList.remove('dotonly');
-        let fits = false;
-        for (let n = Math.min(full.length, 24); n >= 4; n--) { nm.textContent = cutMid(full, n); if (!nm.clientWidth || nm.scrollWidth <= nm.clientWidth) { fits = true; break; } }
-        if (!fits) t.classList.add('dotonly');   // no room for even four letters: the status square alone
+        if (!fitName(nm, plateName(w))) t.classList.add('dotonly');   // no room for a name: the status square alone
       }
     }
     for (const [k, t] of tags) if (!plated.has(k)) { t.remove(); tags.delete(k); }
@@ -1625,9 +1633,9 @@
   const whoChip = el('button', 'fl who');
   whoChip.type = 'button'; whoChip.dataset.f = 'who'; whoChip.hidden = true; whoChip.title = 'Show everything again';
   lbar.appendChild(whoChip);
-  function setFilter(f) {
+  function setFilter(f, keep = true) {   // keep: remember it for the next visit
     filter = f;
-    if (f !== 'who') { only = null; whoChip.hidden = true; try { localStorage.setItem('plOffice.filter', f); } catch (x) { /* ignore */ } }
+    if (f !== 'who') { only = null; whoChip.hidden = true; if (keep) try { localStorage.setItem('plOffice.filter', f); } catch (x) { /* ignore */ } }
     for (const x of lbar.querySelectorAll('[data-f]')) x.setAttribute('aria-pressed', String(x.dataset.f === filter));
   }
   function showOnly(sid) {
@@ -1642,15 +1650,32 @@
     renderLog();
     logEl.scrollTop = logEl.scrollHeight;
   }
+  function pickFilter(f, keep) {
+    setFilter(f, keep);
+    logEl.scrollTop = logEl.scrollHeight;
+    renderLog();
+    logEl.scrollTop = logEl.scrollHeight;
+  }
+  // The "While you were out" card shows what was said to you, and only borrows the filter for it: when
+  // the card goes, the chat is back as you had it, unless you picked a filter yourself meanwhile.
+  let lent = null;
+  function lendFilter(f) {
+    if (filter === f) return;
+    lent = lent || { f: filter, sid: only };
+    pickFilter(f, false);
+  }
+  function returnFilter() {
+    const b = lent;
+    lent = null;
+    if (!b) return;
+    if (b.f === 'who' && workers.has(b.sid)) showOnly(b.sid); else pickFilter(b.f === 'who' ? 'all' : b.f);
+  }
   lbar.addEventListener('click', e => {
     const b = e.target.closest('[data-f]');
     if (!b) return;
     const f = b.dataset.f === 'who' ? 'all' : b.dataset.f;   // the chip is the way back
-    if (f === filter) return;
-    setFilter(f);
-    logEl.scrollTop = logEl.scrollHeight;
-    renderLog();
-    logEl.scrollTop = logEl.scrollHeight;
+    if (lent) { lent = null; setFilter(filter); }   // your click: whatever is pressed now is your choice
+    if (f !== filter) pickFilter(f);
   });
   for (const x of lbar.querySelectorAll('[data-f]')) x.setAttribute('aria-pressed', String(x.dataset.f === filter));
 
@@ -1705,6 +1730,7 @@
     const t = toasts.get(key);
     if (!t) return;
     clearTimeout(t.timer); toasts.delete(key); t.box.remove();
+    if (t.gone) t.gone();
   }
   function openSessionFor(sid) {
     const w = workers.get(sid);
@@ -1798,7 +1824,7 @@
     const box = el('div', 'toast out away'), bar = el('div', 'title'), ctl = el('div', 'ctl'), x = el('button', 'out', '×');
     const body = el('div', 'tbd'), row = el('div', 'row'), dg = el('button', 'b out sm', 'Digest'), ok = el('button', 'b out sm', 'OK');
     x.type = dg.type = ok.type = 'button'; x.setAttribute('aria-label', 'Dismiss');
-    const t = { key: 'away', box, sticky: true, timer: 0 };
+    const t = { key: 'away', box, sticky: true, timer: 0, gone: returnFilter };
     const gone = () => dismissToast('away');
     x.addEventListener('click', gone); ok.addEventListener('click', gone);
     dg.addEventListener('click', () => { gone(); openDigest(); });
@@ -1812,7 +1838,7 @@
     lines.forEach(l => body.firstChild.appendChild(el('div', '', l)));
     row.append(dg, ok); body.appendChild(row); box.append(bar, body);
     toasts.set('away', t); toastBox.appendChild(box);
-    if (msgs) lbar.querySelector('[data-f=tome]').click();   // show them
+    if (msgs) lendFilter('tome');   // show them
   }
   const IDLE_AWAY = 20 * 60000;
   let lastActive = now();
@@ -2332,7 +2358,7 @@
   // ------------------------------------------------------------------ the empty office: what to do first
   // With nobody on the line, a note over the empty desks says how people come in. A brand-new room (no
   // sessions and nothing said yet) gets a welcome; an office that has just emptied out, a shorter note.
-  const hintEl = el('div', 'hint');
+  const hintEl = el('div', 'ohint');
   hintEl.hidden = true;
   $('over').appendChild(hintEl);
   function renderHint() {
@@ -2413,28 +2439,72 @@
   // centres the art in a box (--sf, the window's own scale, any fraction) that follows the window. The
   // box is bigger than the art only while the window is being resized; the shell then settles on a
   // size with no border. In a browser tab the page picks a whole scale itself.
+  // An ordinary Mac window can also be given any size from outside (zoomed, tiled, full screen): with
+  // office.free(true) the art is the biggest that fits both ways, centred, and the chat takes the rest.
+  // Bigger text (office.textSize) zooms everything around the art: --ui, whole device pixels, 1 to 3.
   const root = document.documentElement, well = stage.parentElement;
   const cssPx = (el, k) => parseFloat(getComputedStyle(el)[k]) || 0;
+  const MIN_LOG = 36;   // the least chat to leave room for (the shell has the same), times the text size
+  let wantUi = 1, ui = 1, free = false;
+  // The box of something the text size zooms, in the window's pixels. Older WebKits measure it in its own,
+  // unzoomed pixels instead, so try once which kind this is.
+  const zoomMeasured = (() => {
+    const t = el('div'); t.style.cssText = 'position:absolute;width:10px;height:1px;zoom:2';
+    document.body.appendChild(t);
+    const w = t.getBoundingClientRect().width; t.remove();
+    return w > 15;
+  })();
+  function zoomedBox(e) {
+    const r = e.getBoundingClientRect(), k = zoomMeasured || document.body.classList.contains('rolled') ? 1 : ui;   // small mode isn't zoomed
+    return { bottom: r.bottom * k, width: r.width * k, height: r.height * k };
+  }
   // Width around the art: the window's and the well's padding. The Mac app sizes its window to
   // fixedW + 180 * scale, so the scale falls out of the width.
   function fixedW() {
     return cssPx(appEl, 'paddingLeft') + cssPx(appEl, 'paddingRight') + cssPx(well, 'paddingLeft') + cssPx(well, 'paddingRight');
   }
-  let artS = 2, boxS = 2;
+  // Height around the art and the chat: the bars, borders and gaps. Added up from the parts, which
+  // overflow the window while it rolls up or down, so not taken from the window's height.
+  function chromeH() {
+    let h = cssPx(appEl, 'paddingTop') + cssPx(appEl, 'paddingBottom'), n = 0;
+    for (const c of appEl.children) {
+      if (!c.offsetParent || getComputedStyle(c).position === 'absolute') continue;
+      n++;
+      if (c === well) h += cssPx(well, 'paddingTop') + cssPx(well, 'paddingBottom');
+      else if (c !== logEl) h += zoomedBox(c).height;
+    }
+    return h + Math.max(0, n - 1) * cssPx(appEl, 'rowGap');
+  }
+  // artS: the art's scale. boxS: its box's (what would fit, any fraction). wideS: what the width alone would take.
+  let artS = 0, boxS = 2, wideS = 2;
   function fitScale() {
-    const d = window.devicePixelRatio || 1;
+    const d = window.devicePixelRatio || 1, was = artS;
+    let wellS;
     if (NATIVE) {
       if (document.body.classList.contains('rolled')) return;
-      boxS = Math.max(0.25, (innerWidth - fixedW()) / W);
+      wideS = Math.max(0.25, (innerWidth - fixedW()) / W);
+      // never so big that the bars get less room than in the smallest window (they fit 180 pixels)
+      ui = Math.max(1, Math.min(Math.round(wantUi * d), Math.floor(innerWidth / 180 * d)) / d);
+      root.style.setProperty('--ui', ui);
+      root.classList.toggle('slim', wideS / ui < 2 - 0.004);
+      root.classList.toggle('narrow', innerWidth / ui <= 430);
+      boxS = free ? Math.max(0.25, Math.min(wideS, (innerHeight - chromeH() - MIN_LOG * ui) / H)) : wideS;
       artS = Math.max(1, Math.floor(boxS * d + 0.004)) / d;
+      wellS = free && !root.classList.contains('live') ? artS : boxS;
     } else {
       const q = parseInt(new URLSearchParams(location.search).get('scale') || localStorage.getItem('plOffice.scale') || '', 10);
-      artS = boxS = q >= 1 && q <= 5 ? q : Math.max(2, Math.min(4, Math.floor((innerWidth - 30) / W)));
+      artS = boxS = wideS = wellS = q >= 1 && q <= 5 ? q : Math.max(2, Math.min(4, Math.floor((innerWidth - 30) / W)));
+      root.classList.toggle('slim', artS < 2);
+      root.classList.toggle('narrow', innerWidth <= 430);
     }
     root.style.setProperty('--s', artS);
-    root.style.setProperty('--tag-fs', Math.max(9, Math.round(artS * 2.9)) + 'px');   // plate text on whole pixels, as crisp as the art
-    tagFit++;
-    root.style.setProperty('--sf', boxS);
+    // Plate text on whole pixels, as crisp as the art. A plate is 5 art pixels high: from 13px type
+    // (about 6x) two lines fit in it, and most names show whole.
+    const two = Math.floor(artS * 5 / 2.3);
+    root.classList.toggle('big2', two >= 13);
+    root.style.setProperty('--tag-fs', (two >= 13 ? two : Math.max(9, Math.round(artS * 2.9))) + 'px');
+    if (artS !== was) tagFit++;
+    root.style.setProperty('--sf', wellS);
     root.classList.toggle('big', artS >= 3);
     root.classList.toggle('tiny', artS < 2);
     place();
@@ -2445,7 +2515,8 @@
   // --gx/--gy are relative offsets of under a pixel; they move what is drawn without changing layout.
   function place() {
     const d = window.devicePixelRatio || 1, snap = v => Math.round(v * d) / d;
-    const bx = NATIVE ? Math.max(0, snap((boxS - artS) * W / 2)) : 0, by = NATIVE ? Math.max(0, snap((boxS - artS) * H / 2)) : 0;
+    const inWell = parseFloat(root.style.getPropertyValue('--sf')) || artS;
+    const bx = NATIVE ? Math.max(0, snap((wideS - artS) * W / 2)) : 0, by = NATIVE ? Math.max(0, snap((inWell - artS) * H / 2)) : 0;
     root.style.setProperty('--bx', bx + 'px');
     root.style.setProperty('--by', by + 'px');
     const gx = parseFloat(root.style.getPropertyValue('--gx')) || 0, gy = parseFloat(root.style.getPropertyValue('--gy')) || 0;
@@ -2454,28 +2525,17 @@
     root.style.setProperty('--gy', (snap(y) - y) + 'px');
   }
   function reportSize() {
-    const r = appEl.getBoundingClientRect(), t = $('title').getBoundingClientRect();
+    const r = appEl.getBoundingClientRect(), t = zoomedBox($('title'));
     const mini = document.body.classList.contains('mini'), rolled = document.body.classList.contains('rolled');
     // small mode: its size, even while the window is still rolling up to it
     const miniW = parseFloat(getComputedStyle(root).getPropertyValue('--mini-w')) || 250;
     // small mode is the title bar plus the one-line ticker under it (.tick has a fixed height, --tick-h)
     const tickH = (parseFloat(getComputedStyle(root).getPropertyValue('--tick-h')) || 19) + (parseFloat(getComputedStyle(appEl).rowGap) || 0);
-    const miniH = Math.ceil(t.height + tickH + cssPx(appEl, 'paddingTop') + cssPx(appEl, 'paddingBottom'));
+    const miniH = Math.ceil(t.height / (rolled ? 1 : ui) + tickH + cssPx(appEl, 'paddingTop') + cssPx(appEl, 'paddingBottom'));
     const m = { type: 'size', mini, rolled, w: mini ? miniW : Math.ceil(r.width), h: mini ? miniH : Math.ceil(r.height),
-      drag: Math.ceil(t.bottom - r.top), ctl: Math.ceil($('ctl').getBoundingClientRect().width + 4),
-      artH: H, s: artS, sf: boxS, dpr: window.devicePixelRatio || 1, iw: innerWidth, ih: innerHeight };
-    if (!rolled) {
-      // the chrome: the window less the art's box and the chat. Measured from the parts, which overflow
-      // the window while it rolls up or down, so not from the window's height.
-      let top = Infinity, bottom = -Infinity;
-      for (const c of appEl.children) {
-        if (!c.offsetParent || getComputedStyle(c).position === 'absolute') continue;
-        const b = c.getBoundingClientRect();
-        top = Math.min(top, b.top); bottom = Math.max(bottom, b.bottom);
-      }
-      m.fixedW = fixedW();
-      m.fixedH = bottom - top + cssPx(appEl, 'paddingTop') + cssPx(appEl, 'paddingBottom') - H * boxS - logEl.getBoundingClientRect().height;
-    }
+      drag: Math.ceil(t.bottom - r.top), ctl: Math.ceil(zoomedBox($('ctl')).width + 4 * (rolled ? 1 : ui)),
+      artH: H, s: artS, sf: wideS, dpr: window.devicePixelRatio || 1, iw: innerWidth, ih: innerHeight, free, ui };
+    if (!rolled) { m.fixedW = fixedW(); m.fixedH = chromeH(); }   // the chrome: the window less the art's box and the chat
     native(m);
   }
   function relaid() { if (!document.body.classList.contains('rolled')) place(); reportSize(); }
@@ -2493,8 +2553,17 @@
   let logPinned = true;
   logEl.addEventListener('scroll', () => { logPinned = logEl.scrollHeight - logEl.scrollTop - logEl.clientHeight < 20; }, { passive: true });
   new ResizeObserver(() => { if (logPinned) logEl.scrollTop = logEl.scrollHeight; }).observe(logEl);
+  // What the Mac app sets: { textSize, free, ... }; what it doesn't know, or the page doesn't, is left alone.
+  function fromShell(o) {
+    if (!o) return;
+    if (o.textSize > 0) wantUi = Math.min(3, +o.textSize);
+    if (typeof o.free === 'boolean') free = o.free;
+  }
   // called by the Mac shell
   window.office = {
+    shell(o) { fromShell(o); fitScale(); reportSize(); },
+    textSize(z) { this.shell({ textSize: z }); },
+    free(on) { this.shell({ free: !!on }); },
     compose() { openCompose(); },
     everyone() { openEveryone(); },
     find() { openFind(); },
@@ -2509,6 +2578,7 @@
       if ('hr' in o || 'weather' in o) bgKey = '';
       syncSessions(S.sessions); catThink(); drawSoon();
     },
+    rows(n) { FORCE.rows = n; roomFor(S.sessions); },   // 3: the taller room, whoever is there; 0: as many rows as needed
     peek() { return [...workers.values()].map(w => ({ n: w.label.slice(0, 10), x: Math.round(w.x), y: Math.round(w.y), slot: w.slot, couch: w.couch, coat: w.coat, pose: poseOf(w), q: w.queue.length })).concat([{ cat: CAT.key, x: Math.round(CAT.x), y: Math.round(CAT.y), mode: CAT.mode }]); },
     forget(i = 0) { const w = [...workers.values()][i]; if (w) { workers.delete(w.sid); delete seats[w.sid]; } },   // it walks back in at the next poll
     leave(i = 0) { const w = [...workers.values()][i]; if (w) syncSessions(S.sessions.filter(s => s.sid !== w.sid)); },
@@ -2710,6 +2780,7 @@
     onto(c2, fn) { const keep = g; g = c2; try { fn(); } finally { g = keep; } } });
   window.officeKit = KIT;
 
+  fromShell(window.officeShell);   // the Mac app sets it before the page loads, so the first layout is already right
   fitScale();
   try { if (localStorage.getItem('plOffice.mini')) document.body.classList.add('mini', 'rolled'); } catch (e) { /* ignore */ }
   renderStatus();

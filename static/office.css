@@ -1,6 +1,6 @@
 /* Party Line office. The same Win95 kit as app.css; the office itself is a canvas drawn at
    180x112 and scaled by whole pixels (--s), with crisp HTML bubbles laid over it. */
-:root{--face:#c0c0c0;--hi:#fff;--lo:#808080;--dk:#000;--navy:#000080;--tipbg:#ffffe1;--alarm:#c4180c;--s:2;--ah:112}
+:root{--face:#c0c0c0;--hi:#fff;--lo:#808080;--dk:#000;--navy:#000080;--tipbg:#ffffe1;--alarm:#c4180c;--s:2;--ui:1;--ah:112}
 *{box-sizing:border-box}
 [hidden]{display:none!important}
 html,body{margin:0}
@@ -36,13 +36,13 @@ html:not(.native) #bHide{display:none}
 .well{padding:2px;flex:none}
 /* Toolbar: flat Win95 buttons that rise under the pointer. Icons only at 1x. */
 .tbar{flex:none;display:flex;align-items:center;gap:1px;min-width:0;overflow:hidden}
-.tb{display:flex;align-items:center;gap:3px;border:0;background:none;font:inherit;color:#000;padding:2px 5px 2px 3px;white-space:nowrap;cursor:default;flex:none}
+.tb{display:flex;align-items:center;gap:3px;border:0;background:none;font:inherit;color:#000;padding:2px 5px 2px 3px;line-height:14px;white-space:nowrap;cursor:default;flex:none}
 .tb i{font-style:normal;font-size:12px;line-height:14px}
 .tb:hover{box-shadow:inset -1px -1px var(--lo),inset 1px 1px var(--hi)}
 .tb:active{box-shadow:inset 1px 1px var(--lo),inset -1px -1px var(--hi)}
 .tb:focus-visible{outline:1px dotted #000;outline-offset:-3px}
 .tbar .sp{flex:1}
-html.tiny .tb span{display:none}
+html.slim .tb span,html.narrow .tb[data-act=sound] span,html.narrow .tb[data-act=room] span{display:none}
 .stage{position:relative;width:calc(180px * var(--s));height:calc(var(--ah) * 1px * var(--s));overflow:hidden;background:#25706b}
 /* will-change gives the 180x112 canvas a compositing layer of its own: a frame then updates that small
    texture and the compositor scales it (nearest-neighbour, from image-rendering), instead of repainting
@@ -79,11 +79,11 @@ body.lost .lostnote{display:block;position:absolute;left:50%;top:8px;transform:t
 .tip .m{color:#444}
 .tip .ck{margin-top:2px}
 /* the empty office: a note over the empty desks on how sessions come in (a Win95 tooltip, like the bubbles) */
-.hint{position:absolute;left:10%;right:0;top:46%;width:max-content;max-width:min(calc(104px * var(--s)),88%);margin:0 auto;background:var(--tipbg);border:1px solid #000;padding:3px 7px 4px;line-height:14px;text-align:center;pointer-events:none;z-index:1;box-shadow:2px 2px 0 #00000055}
-.hint b{display:block;margin-bottom:1px}
-.hint span{display:block;color:#333}
-html.tiny .hint{top:40%;padding:2px 5px}
-html.tiny .hint span{display:none}
+.ohint{position:absolute;left:10%;right:0;top:46%;width:max-content;max-width:min(calc(104px * var(--s)),88%);margin:0 auto;background:var(--tipbg);border:1px solid #000;padding:3px 7px 4px;line-height:14px;text-align:center;pointer-events:none;z-index:1;box-shadow:2px 2px 0 #00000055}
+.ohint b{display:block;margin-bottom:1px}
+.ohint span{display:block;color:#333}
+html.tiny .ohint{top:40%;padding:2px 5px}
+html.tiny .ohint span{display:none}
 
 .log{list-style:none;margin:0;padding:2px;width:calc(180px * var(--s) + 4px);height:68px;overflow-y:auto}
 /* in a browser tab (the phone), the running chat takes the rest of the screen */
@@ -140,7 +140,7 @@ html:not(.native) .log{height:max(68px, calc(100dvh - var(--ah) * 1px * var(--s)
 .fl.who .x{flex:none;margin-left:2px}
 .fl[hidden]{display:none}
 .fl .n{background:var(--alarm);color:#fff;font-size:9px;line-height:11px;padding:0 3px;border-radius:6px;font-weight:bold}
-html.tiny .fl{padding:1px 4px}
+html.slim .fl{padding:1px 4px}
 .sbar{display:flex;gap:2px}
 .sbar span{flex:1;min-width:0;padding:1px 4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-shadow:inset 1px 1px var(--lo),inset -1px -1px var(--hi)}
 .sbar #st2{flex:0 1 auto}
@@ -152,6 +152,9 @@ html:not(.native) .grip{display:none}
 /* each plate is its own dark tab, one per desk, so neighbouring names never read as one line */
 html .tag{align-items:center;justify-content:center;gap:.3em;padding:0 .3em;background:#0b2b29cc;box-shadow:inset 0 -1px #00000066}
 .tag .n{min-width:0;overflow:hidden;text-overflow:ellipsis}
+html.big .tag .n{line-height:1.3}   /* room for the tails of g and p */
+/* from about 6x a plate holds two lines, so most names show whole */
+html.big2 .tag .n{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;line-height:1.12;white-space:normal;overflow-wrap:anywhere;text-align:center}
 /* below 2x there is no room for a name: the status square alone */
 .tag.dotonly .n,html.tiny .tag .n{display:none}
 html.tiny .tag .dot,.tag.dotonly .dot{width:.9em;height:.9em}
@@ -191,7 +194,7 @@ body.rolled .win{width:var(--mini-w)}
 .dlg textarea:disabled{background:var(--face)}
 .dlg .row{align-items:center}
 .dlg .hint{flex:1;min-width:0;color:#6b6b6b;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-html.tiny .dlg .hint{visibility:hidden}
+html.slim .dlg .hint{visibility:hidden}
 /* who to message: Everyone, then a box of sessions with Win95 check boxes */
 .pick{display:flex;flex-direction:column;gap:2px}
 .pl{max-height:max(calc(17px * 5 + 4px), 30vh);overflow:auto;padding:2px 0}
@@ -241,7 +244,7 @@ button.b:disabled{color:var(--lo);text-shadow:1px 1px #fff;cursor:default}
 /* status bar: a square per count, and the time */
 .sbar #st1{display:flex;align-items:center;gap:3px}
 .sbar #st3{flex:0 0 auto;color:#444}
-html.tiny .sbar #st3{display:none}
+html.slim .sbar #st3{display:none}
 .sq{flex:none;width:7px;height:7px;background:var(--lo);box-shadow:inset -1px -1px #00000050;margin-left:4px}
 .sq:first-child{margin-left:0}
 .sq.go{background:#18a03c}
@@ -267,8 +270,8 @@ body.rolled .tick{display:flex}
 
 /* toasts: small Win95 windows over the top of the room */
 .toasts{position:absolute;z-index:9;left:6px;right:6px;top:46px;display:flex;flex-direction:column;gap:4px;pointer-events:none;max-height:calc(100% - 60px);overflow:hidden}
-/* in the browser too, toasts sit over the room, never over the newest lines of the chat */
-html:not(.native) .toasts{max-width:420px;margin:0 auto}
+/* they sit over the room, never over the newest lines of the chat, and stay notice-sized in a big window */
+.toasts{max-width:420px;margin:0 auto}
 .toast{pointer-events:auto;padding:2px;box-shadow:inset -1px -1px var(--dk),inset 1px 1px var(--hi),inset -2px -2px var(--lo),inset 2px 2px #dfdfdf,2px 2px 0 #00000055;animation:tin .14s steps(3,end)}
 @keyframes tin{from{transform:translateY(-8px);opacity:.3}to{transform:none;opacity:1}}
 .toast .title{height:18px}
@@ -310,11 +313,21 @@ body.peek .tag{display:flex}
 .dlg textarea:focus-visible,.dlg input:focus-visible{outline:1px dotted #000;outline-offset:-4px}
 .dlg .links a:focus-visible,.dlg select:focus-visible{outline:1px dotted #000;outline-offset:1px}
 
+/* The Mac app. A dialog stays dialog-sized in a big window. */
+html.native .dlg{left:max(10px, calc(50% - 300px));right:max(10px, calc(50% - 300px))}
+/* Bigger text (View > Bigger Text): everything around the art is zoomed by --ui, whole device pixels, so
+   the bevels stay crisp; not the art or its nameplates, and not small mode. */
+html.native body:not(.rolled) :is(.win>.title,.tbar,.lbar,.log,.sbar,.dlg,.toasts,.peekbox,.lostnote,.ohint){zoom:var(--ui)}
+/* What is placed over the room in pixels grows by its own measures instead. */
+html.native :is(.bub,.tip){font-size:calc(11px*var(--ui));border-width:calc(1px*var(--ui))}
+html.native .bub{padding:calc(1px*var(--ui)) calc(4px*var(--ui));line-height:calc(13px*var(--ui));max-width:max(calc(66px*var(--s)), calc(140px*(var(--ui) - 1)))}
+html.native .bub::after{bottom:calc(-4px*var(--ui));width:calc(6px*var(--ui));height:calc(6px*var(--ui));margin-left:calc(-3px*var(--ui));border-width:0 calc(1px*var(--ui)) calc(1px*var(--ui)) 0}
+html.native .tip{padding:calc(2px*var(--ui)) calc(5px*var(--ui));max-width:calc(230px*var(--ui))}
+
 /* touch: no hover, so lines wrap to two rows; bigger targets; 16px type stops iOS zooming into boxes */
 @media (hover:none){
   .log .bd{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
 }
-@media (max-width:430px){.tb[data-act=sound] span,.tb[data-act=room] span{display:none}}
 @media (pointer:coarse){
   .tb{padding:7px 7px 7px 6px}
   .fl{padding:6px 9px}

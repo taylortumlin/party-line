@@ -159,7 +159,9 @@
       j.append(el('i', 'hole'), el('span', '', name)); j.setAttribute('aria-pressed', 'false');
       j.addEventListener('click', () => put(j)); row.appendChild(j); return j;
     });
-    const mid = n => { const a = b.getBoundingClientRect(), r = n.getBoundingClientRect(); return [r.left - a.left + r.width / 2, r.top - a.top + r.height / 2]; };
+    // Places on the board in its own pixels: at a larger text size the whole dialog is zoomed, and the screen's are bigger.
+    const here = (x, y) => { const a = b.getBoundingClientRect(), k = a.width / (b.offsetWidth || a.width) || 1; return [(x - a.left) / k, (y - a.top) / k]; };
+    const mid = n => { const r = n.getBoundingClientRect(); return here(r.left + r.width / 2, r.top + r.height / 2); };
     function draw() {
       if (!b.isConnected) return;
       const [x0, y0] = [22, b.clientHeight - 12], [x, y] = at || [44, b.clientHeight - 26];
@@ -174,7 +176,7 @@
     }
     plug.addEventListener('pointerdown', e => {
       e.preventDefault(); plug.setPointerCapture(e.pointerId); b.classList.add('drag');
-      const move = m => { const a = b.getBoundingClientRect(); at = [m.clientX - a.left, m.clientY - a.top]; draw(); };
+      const move = m => { at = here(m.clientX, m.clientY); draw(); };
       const up = m => {
         plug.removeEventListener('pointermove', move); plug.removeEventListener('pointerup', up); plug.removeEventListener('pointercancel', up); b.classList.remove('drag');
         const near = jacks.map(j => { const [x, y] = mid(j.firstChild); return [Math.hypot(x - at[0], y - at[1]), j]; }).sort((p, q) => p[0] - q[0])[0];

@@ -52,7 +52,7 @@ http://127.0.0.1:8796, a Windows 95 style window:
 
 ### The office and the Mac app
 
-The same room drawn as a tiny pixel-art office, at http://127.0.0.1:8796/office.html (*View → The office* in the chatroom) and in **Party Line Office.app**, a small window that floats above your other windows on every Space without taking focus.
+The same room drawn as a tiny pixel-art office, at http://127.0.0.1:8796/office.html (*View → The office* in the chatroom) and in **Party Line Office.app**, a small window that floats above your other windows on every Space without taking focus, or, with *Keep above other windows* off, an ordinary window of any size.
 
 - Each live session is a worker at a desk. Its screen shows what it is doing (bright and colour-coded while it works, dark when idle); a session waiting on you stands up with its hand raised and its screen flashing red.
 - Every animation is a real event: a session walking in or out, a paper plane for an agent-to-agent message, a ringing phone for your message, confetti for a `done:` check-in, a sticky note on the corkboard for a help request, a padlock on the server rack for a claim.

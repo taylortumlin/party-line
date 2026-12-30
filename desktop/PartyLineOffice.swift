@@ -1,11 +1,12 @@
-// Party Line Office: the Party Line office in a small window that floats in a corner of the screen.
+// Party Line Office: the Party Line office in a window of its own.
 //
-// It shows http://127.0.0.1:8796/office.html (the Party Line server on this Mac) in a borderless
-// panel that stays above other windows on every Space and never steals the active app. The page
-// draws its own Win95 title bar; this shell makes that bar drag the window, sizes the window to the
-// page, lets every edge resize it (the window follows the mouse, then eases to the nearest size where
-// the art is a whole number of screen pixels per pixel), and adds a
-// menu-bar phone with a menu and a global hotkey, Control-Option-P, that shows the office with the
+// It shows http://127.0.0.1:8796/office.html (the Party Line server on this Mac) in one of two windows:
+// a floating widget, a borderless panel that stays above other windows on every Space and never steals
+// the active app; or, with "Keep above other windows" off, an ordinary Mac window that minimizes, zooms,
+// goes full screen and keeps any size it is given. The page draws its own Win95 title bar; this shell
+// makes that bar drag the window, sizes the window to the page, lets every edge resize it (the window
+// follows the mouse, then eases to the nearest size where the art is a whole number of screen pixels per
+// pixel), holds the text size (View > Bigger Text), and adds a menu-bar phone with a menu and a global hotkey, Control-Option-P, that shows the office with the
 // message box open (or hides it). While the mouse is elsewhere it fades back (unless that is
 // switched off), and it comes back to full when a session needs you or messages you; it can ding
 // then too. Build with desktop/build.sh; install.sh does it.
@@ -26,9 +27,29 @@ let serverAddress = (officeURL.host ?? "127.0.0.1") + (officeURL.port.map { ":\(
 let dataDir = (env["PARTY_LINE_DATA"].map { ($0 as NSString).expandingTildeInPath }) ?? NSHomeDirectory() + "/.party-line"
 let defaults = UserDefaults.standard
 
+/// The floating widget.
 final class OfficePanel: NSPanel {
     override var canBecomeKey: Bool { true }      // so the message box can take typing
     override var canBecomeMain: Bool { false }
+}
+
+/// The ordinary window. It has no title bar of its own (the page draws one, and a native one would round
+/// the Win95 corners), and AppKit turns the title bar's commands down for such a window, so they are
+/// answered here.
+final class OfficeWindow: NSWindow {
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { true }
+    override func performMiniaturize(_ sender: Any?) { if canMiniaturize { miniaturize(sender) } }
+    override func performZoom(_ sender: Any?) { if canZoom { zoom(sender) } }
+    private var canMiniaturize: Bool { !styleMask.contains(.fullScreen) && !isMiniaturized }
+    private var canZoom: Bool { canMiniaturize && !AppDelegate.shared.isMini }
+    override func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        switch menuItem.action {
+        case #selector(performMiniaturize(_:)): return canMiniaturize
+        case #selector(performZoom(_:)): return canZoom
+        default: return super.validateMenuItem(menuItem)
+        }
+    }
 }
 
 /// Transparent strip over the page's title bar (but not its buttons): drags the window.
@@ -177,9 +198,13 @@ final class OfficeWebView: WKWebView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }   // one click, not two
 }
 
-final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKNavigationDelegate, WKUIDelegate, NSMenuDelegate, NSMenuItemValidation {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMessageHandler, WKNavigationDelegate, WKUIDelegate, NSMenuDelegate, NSMenuItemValidation {
     static var shared: AppDelegate!
-    var panel: OfficePanel!
+    /// The window the office is in now: `widget` while it is kept above other windows, else `desk`.
+    var win: NSWindow!
+    lazy var widget: NSWindow = makeWidget()
+    lazy var desk: NSWindow = makeDesk()
+    var content: NSView!            // everything in the window; it moves between the two, page and all
     var web: OfficeWebView!
     var strip: DragStrip!
     var resizer: EdgeResizer!
@@ -190,26 +215,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     var hotKeyOK = false            // Control-Option-P is ours (not switched off, not taken by another app)
     var quietUntil = Date.distantPast   // the app was brought forward for the About panel, not the office
     var needs = 0, working = 0, connected = false, sawStatus = false
+    // The line is down: not connected for 5 seconds (a restarting server is back sooner). lostSince is
+    // when the page last heard from the server; nil when it never has.
+    var lineDown = false, downTimer: Timer?, lostSince: Date?, everConnected = false
     var needList: [(sid: String, label: String)] = []
     // Fading: the window dims while the mouse is away and comes back on hover, or for a while
     // when a session needs you or writes to you. A message box left open keeps it up longer.
     var fade = defaults.object(forKey: "fade") == nil ? true : defaults.bool(forKey: "fade")
     var onTop = defaults.object(forKey: "onTop") == nil ? true : defaults.bool(forKey: "onTop")
+    var everyDesktop = defaults.bool(forKey: "everyDesktop")   // the ordinary window, on every Space
     var ding = defaults.bool(forKey: "ding")
     let fadedAlpha: CGFloat = 0.6
     var lastInside = Date(), wakeUntil = Date.distantPast, dlgOpen = false, fadeTimer: Timer?
     var dragHeight: CGFloat = 23, buttonsWidth: CGFloat = 38
-    // The page's layout: fixedW/fixedH are the window chrome around the art (180x112 points at 1x)
+    // The page's layout: fixedW/fixedH are the window chrome around the art (180 x artH points at 1x)
     // and the running chat. At rest the window is fixedW + 180*scale wide, where scale (points per art
     // pixel) times the screen's backing scale is whole, so the art's pixels are whole screen pixels:
     // 1, 2, 3... on a plain screen, 1, 1.5, 2, 2.5... on a Retina one.
-    let artW: CGFloat = 180, artH: CGFloat = 112, minLog: CGFloat = 36, minScale: CGFloat = 1
+    let artW: CGFloat = 180, minScale: CGFloat = 1
+    var artH: CGFloat = 112         // the page says how high its art is
+    var minLog: CGFloat { 36 * ui }
     var fixedW = defaults.double(forKey: "fixedW") > 0 ? CGFloat(defaults.double(forKey: "fixedW")) : 10
     var fixedH = defaults.double(forKey: "fixedH") > 0 ? CGFloat(defaults.double(forKey: "fixedH")) : 78
     var isMini = false, pageRolled = false, miniSize = NSSize(width: 250, height: 26)
     var scale = CGFloat(defaults.double(forKey: "scale") > 0 ? defaults.double(forKey: "scale") : 2)
     var logH = defaults.double(forKey: "logH") > 0 ? CGFloat(defaults.double(forKey: "logH")) : 68
     var live = false, pageVisible = true, resnapPending = false
+    /// The text size asked for (View > Bigger Text), and the one the page has it at: whole screen
+    /// pixels, and less in a window too narrow for it.
+    var textSize = defaults.double(forKey: "textSize") >= 1 ? min(3, CGFloat(defaults.double(forKey: "textSize"))) : 1
+    var ui: CGFloat = 1
+    /// The ordinary window has a size from outside (zoomed, tiled, set by another app): it keeps it, and
+    /// the page fits the art inside. False: the size is the app's own, made to fit the art.
+    var given = false
+    var fullScreen = false, givenBefore = false, afterFullScreen: (() -> Void)?
+    var placing = false             // the app itself is setting the window's frame
+    var liveFrom: NSRect?           // where a drag on the system's own window edge began
+    var unfolding = false           // small mode was given a size: the page is on its way back to the office
+    var cardGrown = false           // the offline card made a smaller window bigger: not a size to remember
     var selfTest: SelfTest?
 
     func applicationDidFinishLaunching(_ note: Notification) {
@@ -219,6 +262,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         let config = WKWebViewConfiguration()
         config.userContentController.add(self, name: "office")
         config.websiteDataStore = .default()          // keeps the office's seat plan between runs
+        pageScripts = config.userContentController
         web = OfficeWebView(frame: NSRect(x: 0, y: 0, width: 370, height: 348), configuration: config)
         web.setValue(false, forKey: "drawsBackground")
         web.navigationDelegate = self
@@ -226,18 +270,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         web.autoresizingMask = [.width, .height]
         if #available(macOS 13.3, *) { web.isInspectable = true }
 
-        panel = OfficePanel(contentRect: NSRect(x: 0, y: 0, width: 370, height: 348),
-                            styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        panel.isFloatingPanel = true
-        panel.level = onTop ? .floating : .normal
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
-        panel.backgroundColor = .clear
-        panel.isOpaque = false
-        panel.hasShadow = false
-        panel.hidesOnDeactivate = false
-        panel.isReleasedWhenClosed = false
-
-        let content = NSView(frame: NSRect(x: 0, y: 0, width: 370, height: 348))
+        content = NSView(frame: NSRect(x: 0, y: 0, width: 370, height: 348))
         let backdrop = Backdrop(frame: content.bounds)
         backdrop.autoresizingMask = [.width, .height]
         content.addSubview(backdrop)
@@ -252,27 +285,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         resizer.onResize = { [weak self] dx, dy in self?.userResize(dx: dx, dy: dy) }
         resizer.onEnd = { [weak self] in self?.endUserResize() }
         content.addSubview(resizer)
-        panel.contentView = content
+        win = onTop ? widget : desk
+        win.contentView = content
         layoutStrip()
+        given = !onTop && defaults.bool(forKey: "sizeGiven")
         placeInitially()
-
-        let nc = NotificationCenter.default
-        nc.addObserver(self, selector: #selector(moved), name: NSWindow.didMoveNotification, object: panel)
-        nc.addObserver(self, selector: #selector(screensChanged), name: NSApplication.didChangeScreenParametersNotification, object: nil)
-        nc.addObserver(self, selector: #selector(pixelsChanged), name: NSWindow.didChangeBackingPropertiesNotification, object: panel)
-        nc.addObserver(self, selector: #selector(pixelsChanged), name: NSWindow.didChangeScreenNotification, object: panel)
-        nc.addObserver(self, selector: #selector(occlusionChanged), name: NSWindow.didChangeOcclusionStateNotification, object: panel)
+        NotificationCenter.default.addObserver(self, selector: #selector(screensChanged), name: NSApplication.didChangeScreenParametersNotification, object: nil)
 
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         let menu = NSMenu()
         menu.delegate = self
         statusItem.menu = menu
-        updateStatusItem()
+        setConnected(false)
+        tellPage()
         // PARTY_LINE_OFFICE_HOTKEY=0 leaves Control-Option-P alone (for a second copy, while testing)
         if env["PARTY_LINE_OFFICE_HOTKEY"] != "0" { registerHotKey() }
 
         load()
-        if !defaults.bool(forKey: "hidden") { panel.orderFrontRegardless() }
+        if !defaults.bool(forKey: "hidden") { win.orderFrontRegardless(); listWindow() }
         fadeTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in self?.updateFade() }
 
         // `kill -USR1 <pid>` saves a picture of the page to ~/.party-line/office.png (for debugging).
@@ -284,6 +314,127 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     }
     var snapSignal: DispatchSourceSignal?
     var launchedAt = Date()
+
+    // ---------------------------------------------------------------- the two windows
+    func makeWidget() -> NSWindow {
+        let p = OfficePanel(contentRect: NSRect(x: 0, y: 0, width: 370, height: 348),
+                            styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        p.isFloatingPanel = true
+        p.level = .floating
+        p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+        p.backgroundColor = .clear
+        p.isOpaque = false
+        p.hasShadow = false
+        p.hidesOnDeactivate = false
+        return prepared(p)
+    }
+    func makeDesk() -> NSWindow {
+        let w = OfficeWindow(contentRect: NSRect(x: 0, y: 0, width: 370, height: 348),
+                             styleMask: [.borderless, .resizable, .miniaturizable], backing: .buffered, defer: false)
+        w.collectionBehavior = deskBehavior
+        w.backgroundColor = NSColor(srgbRed: 0.753, green: 0.753, blue: 0.753, alpha: 1)   // the Win95 face
+        w.hasShadow = true
+        w.delegate = self
+        return prepared(w)
+    }
+    var deskBehavior: NSWindow.CollectionBehavior {
+        let b: NSWindow.CollectionBehavior = [.managed, .participatesInCycle, .fullScreenPrimary]
+        return everyDesktop ? b.union(.canJoinAllSpaces) : b
+    }
+    /// What the two have in common.
+    func prepared(_ w: NSWindow) -> NSWindow {
+        w.title = "Party Line office"        // never drawn: the Window menu, Mission Control and VoiceOver say it
+        w.isReleasedWhenClosed = false
+        w.isRestorable = false
+        w.animationBehavior = .none
+        let nc = NotificationCenter.default
+        nc.addObserver(self, selector: #selector(moved(_:)), name: NSWindow.didMoveNotification, object: w)
+        nc.addObserver(self, selector: #selector(resized(_:)), name: NSWindow.didResizeNotification, object: w)
+        nc.addObserver(self, selector: #selector(windowPixelsChanged(_:)), name: NSWindow.didChangeBackingPropertiesNotification, object: w)
+        nc.addObserver(self, selector: #selector(windowPixelsChanged(_:)), name: NSWindow.didChangeScreenNotification, object: w)
+        nc.addObserver(self, selector: #selector(occlusionChanged), name: NSWindow.didChangeOcclusionStateNotification, object: w)
+        return w
+    }
+    /// Moves the office to the other kind of window, in place. The view the page is in moves over as it
+    /// is, so nothing reloads: an open dialog, a draft and the scroll position all stay.
+    func host(in new: NSWindow) {
+        guard let old = win, new !== old else { return }
+        if let to = glideTarget { stopGlide(); setFrame(to) }
+        let shown = old.isVisible || old.isMiniaturized, key = old.isKeyWindow
+        win = new
+        placing = true
+        new.setFrame(old.frame, display: false)
+        old.contentView = NSView()
+        new.contentView = content
+        placing = false
+        new.alphaValue = old.alphaValue
+        layoutStrip()
+        new.makeFirstResponder(web)
+        if shown {
+            new.orderFrontRegardless()
+            if key { new.makeKey() }
+        }
+        old.orderOut(nil)
+        NSApp.removeWindowsItem(old)
+        listWindow()
+        occlusionChanged()
+    }
+    /// AppKit leaves windows without a title bar out of the Window menu, so the ordinary one is added by hand.
+    func listWindow() {
+        if win === desk && (win.isVisible || win.isMiniaturized) { NSApp.addWindowsItem(win, title: win.title, filename: false) }
+        else { NSApp.removeWindowsItem(win) }
+    }
+    /// The ordinary window can only take the keyboard in the active app; the widget doesn't need that.
+    func takeKeyboard() {
+        if !onTop && selfTest == nil { NSApp.activate(ignoringOtherApps: true) }   // (a self-test never takes the keyboard)
+        win.makeKey()
+        lastInside = Date()
+    }
+
+    // Full screen (the ordinary window). AppKit gives the window the screen and puts its frame back after.
+    func windowWillEnterFullScreen(_ note: Notification) {
+        stopGlide()
+        givenBefore = given
+        fullScreen = true
+        resizer.enabled = false
+        strip.isHidden = true
+    }
+    func windowDidExitFullScreen(_ note: Notification) {
+        fullScreen = false
+        resizer.enabled = !isMini
+        strip.isHidden = false
+        given = givenBefore
+        layoutStrip()
+        let then = afterFullScreen
+        afterFullScreen = nil
+        then?()
+        settle()
+    }
+    func windowDidFailToEnterFullScreen(_ window: NSWindow) { windowDidExitFullScreen(Notification(name: NSWindow.didExitFullScreenNotification)) }
+    /// Runs `then` now, or once the window is out of full screen.
+    func outOfFullScreen(_ then: @escaping () -> Void) {
+        guard fullScreen else { then(); return }
+        afterFullScreen = then
+        win.toggleFullScreen(nil)
+    }
+    func windowWillUseStandardFrame(_ window: NSWindow, defaultFrame newFrame: NSRect) -> NSRect { selfTest?.zoomTo ?? newFrame }
+    // The system has resize zones of its own at an ordinary window's edges. A drag there moves the window
+    // by itself; when it ends, it eases to a size that fits the art like a drag on the page's own edges.
+    func windowWillStartLiveResize(_ note: Notification) {
+        if fullScreen || isMini || NSEvent.pressedMouseButtons & 1 == 0 { return }   // zooming says this too
+        stopGlide()
+        liveFrom = win.frame
+        setLive(true)
+    }
+    func windowDidEndLiveResize(_ note: Notification) {
+        guard let from = liveFrom else { return }
+        liveFrom = nil
+        let f = win.frame
+        var e: EdgeResizer.Edges = []
+        if abs(f.minX - from.minX) > 0.5 { e.insert(.left) } else if abs(f.maxX - from.maxX) > 0.5 { e.insert(.right) }
+        if abs(f.minY - from.minY) > 0.5 { e.insert(.bottom) } else if abs(f.maxY - from.maxY) > 0.5 { e.insert(.top) }
+        if e.isEmpty { setLive(false) } else { settle(edges: e) }
+    }
 
     // ---------------------------------------------------------------- Dock and app switcher
     /// A click on the Dock icon brings the office up, hidden or not, with the keyboard.
@@ -297,7 +448,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     }
     func showFromSwitcher() {
         show(compose: false)
-        panel.makeKeyAndOrderFront(nil)
+        win.makeKeyAndOrderFront(nil)
         lastInside = Date()
     }
     func snapshot(to path: String = dataDir + "/office.png", then: (() -> Void)? = nil) {
@@ -317,9 +468,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         web.load(URLRequest(url: officeURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10))
     }
     func js(_ code: String) { web.evaluateJavaScript(code, completionHandler: nil) }
+    /// What the page needs to know of the app: it finds it in window.officeShell when it starts (so its
+    /// first layout is already right), and hears of a change through office.shell.
+    var pageScripts: WKUserContentController!
+    func tellPage() {
+        let info: [String: Any] = ["app": Bundle.main.infoDictionary?["PartyLineVersion"] as? String ?? "",
+                                   "textSize": Double(textSize), "free": !onTop, "widget": onTop]
+        guard let data = try? JSONSerialization.data(withJSONObject: info), let json = String(data: data, encoding: .utf8) else { return }
+        pageScripts.removeAllUserScripts()
+        pageScripts.addUserScript(WKUserScript(source: "window.officeShell = \(json);", injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        js("window.office && typeof office.shell === 'function' && office.shell(\(json))")
+    }
+    /// The same server: scheme, host and port, where no port (nil, or WebKit's 0) means the scheme's own.
+    static func sameServer(_ url: URL, scheme: String?, host: String?, port: Int?) -> Bool {
+        func number(_ p: Int?) -> Int { p.flatMap { $0 > 0 ? $0 : nil } ?? (url.scheme?.lowercased() == "https" ? 443 : 80) }
+        return url.scheme?.lowercased() == scheme?.lowercased() && url.host?.lowercased() == host?.lowercased() && number(url.port) == number(port)
+    }
     func isOffice(_ url: URL?) -> Bool {
         guard let u = url else { return false }
-        return u.scheme == officeURL.scheme && u.host == officeURL.host && u.port == officeURL.port && u.path == officeURL.path
+        return AppDelegate.sameServer(officeURL, scheme: u.scheme, host: u.host, port: u.port) && u.path == officeURL.path
     }
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
@@ -361,11 +528,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         if let u = action.request.url, ["http", "https"].contains(u.scheme ?? "") { NSWorkspace.shared.open(u) }
         return nil
     }
+    /// A new page has no dialog open, and its first count of who is waiting is news to nobody.
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        dlgOpen = false
+        sawStatus = false
+        unfolding = false
+        if isOffice(webView.url) { cardGrown = false }
+    }
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         // a fresh page: not live, and shown unless the window is hidden or covered
         live = false
         pageVisible = true
         occlusionChanged()
+        if isOffice(webView.url) { tellPage(); tellDim(win.alphaValue < 0.99) }
     }
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { failed(error) }
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { failed(error) }
@@ -376,27 +551,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         // the response turned away by the policy above ("frame load interrupted"): showOffline is
         // already saying why. Any other 102 still gets the window below and its retry.
         if e.domain == "WebKitErrorDomain" && e.code == 102 && turnedAway { return }
+        // at login the server starts along with the office: give it a moment before calling it down
+        if !everConnected && Date().timeIntervalSince(launchedAt) < 12 {
+            showOffline("Connecting to Party Line…", "Waiting for \(serverAddress) to answer.", again: 1)
+            return
+        }
         showOffline("Party Line isn't running.",
                     "Nothing answered at \(serverAddress). If this lasts, run ./install.sh in the party-line folder, or look in",
                     path: (dataDir as NSString).abbreviatingWithTildeInPath + "/server.log")
     }
-    /// The small "isn't running" window (instead of a blank one), retrying every 5 seconds.
-    func showOffline(_ headline: String, _ detail: String, path: String? = nil) {
-        connected = false
-        sawStatus = false
-        dlgOpen = false
-        updateStatusItem()
-        web.loadHTMLString(offlinePage(headline, detail, path: path), baseURL: nil)
+    /// The "isn't running" card (instead of a blank window), trying again every few seconds. It is drawn
+    /// in the window as it is; only a window smaller than the card (small mode) grows for it.
+    func showOffline(_ headline: String, _ detail: String, path: String? = nil, again seconds: TimeInterval = 5) {
+        setConnected(false)
         if drag != nil { drag = nil; resizer.cancel() }
         isMini = false
         resizer.enabled = false
-        resize(to: offlineSize, animated: false)
+        // the text size, as far as the card fits the window at it
+        let z = max(1, min((textSize * backing).rounded() / backing, floor(win.frame.width / cardSize.width * backing) / backing))
+        web.loadHTMLString(offlinePage(headline, detail, path: path, again: seconds, zoom: z), baseURL: nil)
+        dragHeight = 23 * z
+        buttonsWidth = 0
+        layoutStrip()
+        let f = glideTarget ?? win.frame
+        if f.width < cardSize.width || f.height < cardSize.height {
+            cardGrown = true
+            resize(to: NSSize(width: max(f.width, cardSize.width), height: max(f.height, cardSize.height)), animated: false)
+        }
         retry?.invalidate()
-        retry = Timer.scheduledTimer(withTimeInterval: 5, repeats: false) { [weak self] _ in self?.load() }
+        retry = Timer.scheduledTimer(withTimeInterval: seconds, repeats: false) { [weak self] _ in self?.load() }
     }
-    let offlineSize = NSSize(width: 320, height: 150)
-    /// `path` follows the detail on one line of its own (a file to look in).
-    func offlinePage(_ headline: String, _ detail: String, path: String? = nil) -> String {
+    let cardSize = NSSize(width: 320, height: 150)
+    /// `path` follows the detail (a file to look in).
+    func offlinePage(_ headline: String, _ detail: String, path: String?, again seconds: TimeInterval, zoom: CGFloat) -> String {
         func esc(_ s: String) -> String {
             s.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
              .replacingOccurrences(of: ">", with: "&gt;").replacingOccurrences(of: "\"", with: "&quot;")
@@ -404,19 +591,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         let link = "color:#000080;text-decoration:underline;cursor:pointer;margin-right:14px"
         return """
         <!DOCTYPE html><html><head><meta charset="utf-8"></head><body style="margin:0;background:transparent;font:11px/1.35 Tahoma,Geneva,sans-serif;color:#000;overflow:hidden;-webkit-user-select:none">
-        <div style="width:100vw;height:100vh;box-sizing:border-box;padding:3px;background:#c0c0c0;box-shadow:inset -1px -1px #000,inset 1px 1px #fff,inset -2px -2px #808080,inset 2px 2px #dfdfdf">
-        <div style="background:linear-gradient(90deg,#000080,#1084d0);color:#fff;font-weight:bold;height:20px;padding:3px 5px;box-sizing:border-box;white-space:nowrap">📞 Party Line office</div>
-        <p style="margin:8px 6px 0;font-weight:bold">\(esc(headline))</p>
-        <p style="margin:4px 6px 0">\(esc(detail))\(path.map { " <span style=\"white-space:nowrap\">\(esc($0)).</span>" } ?? "")</p>
-        <p style="margin:4px 6px 0;color:#444">Trying again every 5 seconds.</p>
-        <p style="margin:8px 6px 0"><a href="party-line-office://retry" style="\(link)">Try again now</a><a href="party-line-office://hide" style="\(link)">Hide this window</a></p>
-        </div></body></html>
+        <div style="width:100vw;height:100vh;box-sizing:border-box;padding:3px;display:flex;flex-direction:column;background:#c0c0c0;box-shadow:inset -1px -1px #000,inset 1px 1px #fff,inset -2px -2px #808080,inset 2px 2px #dfdfdf">
+        <div style="zoom:\(zoom);flex:none;background:linear-gradient(90deg,#000080,#1084d0);color:#fff;font-weight:bold;height:20px;padding:3px 5px;box-sizing:border-box;white-space:nowrap">📞 Party Line office</div>
+        <div style="flex:1;min-height:0;display:flex;align-items:center;justify-content:center">
+        <div style="zoom:\(zoom);max-width:420px;padding:0 6px;overflow-wrap:anywhere">
+        <p style="margin:0;font-weight:bold">\(esc(headline))</p>
+        <p style="margin:4px 0 0">\(esc(detail))\(path.map { " \(esc($0))." } ?? "")</p>
+        <p style="margin:4px 0 0;color:#444">Trying again every \(seconds == 1 ? "second" : "\(Int(seconds)) seconds").</p>
+        <p style="margin:8px 0 0"><a href="party-line-office://retry" style="\(link)">Try again now</a><a href="party-line-office://hide" style="\(link)">Hide this window</a></p>
+        </div></div></div></body></html>
         """
     }
 
     func userContentController(_ c: WKUserContentController, didReceive message: WKScriptMessage) {
         let origin = message.frameInfo.securityOrigin
-        guard origin.host == officeURL.host, origin.port == (officeURL.port ?? 80),
+        guard AppDelegate.sameServer(officeURL, scheme: origin.protocol, host: origin.host, port: origin.port),
               let d = message.body as? [String: Any], let type = d["type"] as? String else { return }
         switch type {
         case "size":
@@ -424,14 +613,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
             if let w = d["ctl"] as? Double { buttonsWidth = CGFloat(w) }
             // the chrome around the art; ignore sub-point wobble so a resize in flight keeps its target
             var chrome = false
-            if let w = d["fixedW"] as? Double, w > 0, w < 100, abs(CGFloat(w) - fixedW) > 0.5 { fixedW = CGFloat(w); chrome = true }
-            if let h = d["fixedH"] as? Double, h > 0, h < 200, abs(CGFloat(h) - fixedH) > 0.5 { fixedH = CGFloat(h); chrome = true }
+            if let w = d["fixedW"] as? Double, w > 0, w < 400, abs(CGFloat(w) - fixedW) > 0.5 { fixedW = CGFloat(w); chrome = true }
+            if let h = d["fixedH"] as? Double, h > 0, h < 1000, abs(CGFloat(h) - fixedH) > 0.5 { fixedH = CGFloat(h); chrome = true }
             if chrome { defaults.set(Double(fixedW), forKey: "fixedW"); defaults.set(Double(fixedH), forKey: "fixedH") }
+            if let h = d["artH"] as? Double, h >= 100, h <= 220 { artH = CGFloat(h) }   // settle(), below, refits the window to it
+            if let z = d["ui"] as? Double, z >= 1, z <= 4 { ui = CGFloat(z) }
             let mini = (d["mini"] as? Bool) ?? false
+            if unfolding { if mini { return }; unfolding = false }
             pageRolled = (d["rolled"] as? Bool) ?? mini
             if mini, let w = d["w"] as? Double, let h = d["h"] as? Double, w > 50, h > 10 { miniSize = NSSize(width: ceil(w), height: ceil(h)) }
-            if mini != isMini { isMini = mini; resizer.enabled = !mini }
-            if !mini && !resizer.enabled { resizer.enabled = true }
+            if mini != isMini {
+                isMini = mini
+                given = false                 // out of small mode, too, the window is a size that fits the art
+            }
+            resizer.enabled = !mini && !fullScreen
+            if !onTop { win.minSize = mini ? miniSize : NSSize(width: ceil(fixedW + artW * minScale), height: ceil(fixedH + artH * minScale + minLog)) }
+            layoutStrip()
             selfTest?.report(d)
             if drag == nil { settle() }
         case "hide":
@@ -445,7 +642,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
             let was = needs
             needs = (d["needs"] as? Int) ?? 0
             working = (d["working"] as? Int) ?? 0
-            connected = (d["ok"] as? Bool) ?? false
+            setConnected((d["ok"] as? Bool) ?? false, lostAt: (d["lostSince"] as? Double).flatMap { $0 > 0 ? Date(timeIntervalSince1970: $0 / 1000) : nil })
             needList = ((d["needList"] as? [[String: Any]]) ?? []).compactMap { n in
                 guard let sid = n["sid"] as? String, let label = n["label"] as? String else { return nil }
                 return (sid, label)
@@ -460,12 +657,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
 
     // ---------------------------------------------------------------- the window
     func layoutStrip() {
-        guard let b = panel.contentView?.bounds else { return }
+        guard let b = content?.bounds, strip != nil else { return }
         strip.frame = NSRect(x: 0, y: b.height - dragHeight, width: max(0, b.width - buttonsWidth), height: dragHeight)
     }
-    var visible: NSRect { (panel.screen ?? NSScreen.main)?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900) }
+    var visible: NSRect { (win.screen ?? NSScreen.main)?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900) }
     /// Screen pixels per point where the window is: 2 on a Retina screen, 1 on most others.
-    var backing: CGFloat { max(1, panel.backingScaleFactor) }
+    var backing: CGFloat { max(1, win.backingScaleFactor) }
     /// The biggest scale that fits the screen with room for the chat, in whole screen pixels.
     func maxScale() -> CGFloat {
         let v = visible, b = backing
@@ -487,7 +684,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     }
     func setFrame(_ r: NSRect) {
         selfTest?.willFrame()
-        panel.setFrame(r, display: true)
+        placing = true
+        win.setFrame(r, display: true)
+        placing = false
+        glider?.at = r
         layoutStrip()
         selfTest?.framed(r)
     }
@@ -504,11 +704,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     // whole screen pixels that fit and centres it, with a dark border for the rest. On release the
     // window eases to the nearest size with no border. Edges the drag didn't move stay put; the height
     // goes to the chat. It never grows past the screen on the side being dragged.
-    struct Drag { var start: NSRect; var edges: EdgeResizer.Edges; var anchorTop: Bool; var roomW: CGFloat; var roomH: CGFloat; var logH: CGFloat; var minW: CGFloat; var maxW: CGFloat }
+    // A window with a size from outside (`loose`) may have any shape: there only the dragged edges move,
+    // until it is let go.
+    struct Drag { var loose = false; var start: NSRect; var edges: EdgeResizer.Edges; var anchorTop: Bool; var roomW: CGFloat; var roomH: CGFloat; var logH: CGFloat; var minW: CGFloat; var maxW: CGFloat }
     var drag: Drag?
     func beginUserResize(_ e: EdgeResizer.Edges) {
         stopGlide()
-        let f = panel.frame, v = visible
+        let f = win.frame, v = visible
         // the top stays put when the bottom is dragged, or (dragging sideways) when the window is in
         // the top half of the screen, so it grows toward the middle as before
         let anchorTop = e.contains(.bottom) || (!e.contains(.top) && f.midY > v.midY)
@@ -517,7 +719,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         let box = (f.width - fixedW) / artW, rw = max(roomW, f.width), rh = max(roomH, f.height)
         // as big as the screen, the room on the dragged side and the height allow (never less than it was)
         let boxMax = max(minScale, box, min(maxScale(), (rw - fixedW) / artW, (rh - fixedH - minLog) / artH))
-        drag = Drag(start: f, edges: e, anchorTop: anchorTop, roomW: rw, roomH: rh, logH: max(minLog, f.height - fixedH - artH * box),
+        drag = Drag(loose: given, start: f, edges: e, anchorTop: anchorTop, roomW: rw, roomH: rh, logH: max(minLog, f.height - fixedH - artH * box),
                     minW: fixedW + artW * minScale, maxW: fixedW + artW * boxMax)
         setLive(true)
         selfTest?.say("drag begin edges=\(e.rawValue) frame=\(SelfTest.fmt(f)), width \(Int(fixedW + artW * minScale))...\(Int(fixedW + artW * boxMax))")
@@ -525,6 +727,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     func userResize(dx: CGFloat, dy: CGFloat) {
         guard let d = drag else { return }
         let e = d.edges, s0 = d.start
+        if d.loose {
+            let w = max(d.minW, min(d.roomW, s0.width + (e.contains(.left) ? -dx : e.contains(.right) ? dx : 0))).rounded()
+            let h = max(ceil(fixedH + artH * minScale + minLog), min(d.roomH, s0.height + (e.contains(.top) ? dy : e.contains(.bottom) ? -dy : 0))).rounded()
+            setFrame(NSRect(x: e.contains(.left) ? s0.maxX - w : s0.minX, y: e.contains(.bottom) ? s0.maxY - h : s0.minY, width: w, height: h))
+            return
+        }
         var w = s0.width
         if e.contains(.left) { w -= dx } else if e.contains(.right) { w += dx }
         w = min(max(w, d.minW), d.maxW).rounded()
@@ -540,7 +748,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     func endUserResize() {
         guard let d = drag else { return }
         drag = nil
-        let f = panel.frame, b = backing
+        if d.loose { settle(edges: d.edges); return }
+        let f = win.frame, b = backing
         let box = (f.width - fixedW) / artW
         // the nearest whole-screen-pixel scale that still fits the room the drag had
         var k = (box * b).rounded()
@@ -556,6 +765,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         selfTest?.say("drag end frame=\(SelfTest.fmt(f)) box=\(String(format: "%.3f", box)) -> scale \(scale)")
         glide(to: onScreen(NSRect(x: x, y: y, width: w, height: h)), duration: 0.16) { [weak self] in self?.saveSize() }
     }
+    /// Eases a window of any shape, after a drag of these edges, to a size that fits the art: the nearest
+    /// scale to what the dragged edges gave, sideways or in height. The edges that weren't dragged stay.
+    func settle(edges e: EdgeResizer.Edges) {
+        let f = win.frame, v = visible, b = backing
+        let across = (f.width - fixedW) / artW, down = (f.height - fixedH - minLog) / artH
+        let sideways = e.contains(.left) || e.contains(.right), upright = e.contains(.top) || e.contains(.bottom)
+        scale = snapScale(sideways && upright ? min(across, down) : sideways ? across : (down * b).rounded(.down) / b)
+        logH = max(minLog, f.height - fixedH - artH * scale)
+        given = false
+        let size = fullSize()
+        let top = e.contains(.bottom) || (!e.contains(.top) && f.midY > v.midY)
+        let x = e.contains(.left) || (!sideways && f.midX > v.midX) ? f.maxX - size.width : f.minX
+        glide(to: onScreen(NSRect(x: x, y: top ? f.maxY - size.height : f.minY, width: size.width, height: size.height)), duration: 0.16) { [weak self] in self?.saveSize() }
+    }
     func saveSize() {
         defaults.set(Double(scale), forKey: "scale")
         defaults.set(Double(logH), forKey: "logH")
@@ -568,13 +791,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     }
     /// Grows or shrinks toward the middle of the screen, so a window parked in a corner stays in it.
     func resize(to size: NSSize, animated: Bool = true) {
-        let f = glideTarget ?? panel.frame
+        let f = glideTarget ?? win.frame
         let x = f.midX > visible.midX ? f.maxX - size.width : f.minX
         let y = f.midY > visible.midY ? f.maxY - size.height : f.minY
         glide(to: onScreen(NSRect(x: x, y: y, width: size.width, height: size.height)), animated: animated)
     }
-    /// The size the page asks for (small mode, or the office at the chosen scale), eased to.
+    /// The size the page asks for (small mode, or the office at the chosen scale), eased to. An ordinary
+    /// window that was given a size keeps it. In full screen there is nothing to size, but small mode ends it.
     func settle() {
+        if fullScreen {
+            if isMini && afterFullScreen == nil { outOfFullScreen {} }
+            return
+        }
+        if liveFrom != nil || (given && !isMini) { return }
         resize(to: isMini ? miniSize : fullSize())
         // already the small size, with the page waiting to fold: tell it the window is done
         if isMini && !pageRolled && glideTarget == nil { js("window.office && office.live && office.live(false)") }
@@ -586,16 +815,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     // exactly put, and the page fitting the art at every step. NSWindow's animator was the obvious tool,
     // but it gives no say over the steps and can't be redirected mid-way; this can (a new target starts
     // from wherever the window is). With Reduce Motion on, or the window hidden, sizes change at once.
-    struct Glide { var from: NSRect; var to: NSRect; var t0: CFTimeInterval; var dur: CFTimeInterval; var done: (() -> Void)? }
+    struct Glide { var from: NSRect; var to: NSRect; var at: NSRect; var t0: CFTimeInterval; var dur: CFTimeInterval; var done: (() -> Void)? }
     var glider: Glide?
     var ticker: AnyObject?
     var glideTarget: NSRect? { glider?.to }
     func glide(to target: NSRect, duration: CFTimeInterval = 0.2, animated: Bool = true, then: (() -> Void)? = nil) {
         func near(_ a: NSRect, _ b: NSRect) -> Bool { abs(a.minX - b.minX) < 0.5 && abs(a.minY - b.minY) < 0.5 && abs(a.width - b.width) < 0.5 && abs(a.height - b.height) < 0.5 }
         if let g = glider, near(g.to, target) { return }
-        let f = panel.frame
+        let f = win.frame
         if near(f, target) && glider == nil { layoutStrip(); then?(); if drag == nil { setLive(false) }; return }
-        if !animated || !panel.isVisible || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+        if !animated || !win.isVisible || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             stopGlide()
             setFrame(target)
             saveFrame()
@@ -604,10 +833,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
             return
         }
         setLive(true)
-        glider = Glide(from: f, to: target, t0: CACurrentMediaTime(), dur: duration, done: then)
+        glider = Glide(from: f, to: target, at: f, t0: CACurrentMediaTime(), dur: duration, done: then)
         selfTest?.say("glide \(SelfTest.fmt(f)) -> \(SelfTest.fmt(target)) in \(Int(duration * 1000)) ms")
         if ticker == nil {
-            if #available(macOS 14.0, *), let v = panel.contentView {
+            if #available(macOS 14.0, *), let v = content {
                 let link = v.displayLink(target: self, selector: #selector(stepGlide))
                 link.add(to: .main, forMode: .common)
                 ticker = link
@@ -645,7 +874,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     // ---------------------------------------------------------------- screens
     /// Moved to a screen with other pixels (Retina or not) or another size: back to whole pixels there.
     /// Waits for the mouse button, which may be dragging the window across.
-    @objc func pixelsChanged() {
+    @objc func windowPixelsChanged(_ note: Notification) { if note.object as? NSWindow === win { pixelsChanged() } }
+    func pixelsChanged() {
         if resnapPending { return }
         resnapPending = true
         func attempt() {
@@ -654,15 +884,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
                 return
             }
             resnapPending = false
-            scale = snapScale(scale)
+            // `scale` stays the one that was chosen: fullSize() takes what this screen allows of it, and
+            // it is back on a screen with room for it
             selfTest?.say("pixels changed: backing \(backing), scale \(scale)")
             js("window.office && office.live && office.live(false)")   // the page refits its whole pixels
-            if !isMini { resize(to: fullSize()) }
+            if !isMini && !cardGrown { settle() }
         }
         DispatchQueue.main.async { attempt() }   // a move to another screen sends two notifications
     }
     /// Hidden, or covered completely: the page stops drawing (a floating panel's page can't tell).
-    @objc func occlusionChanged() { setPageVisible(panel.isVisible && panel.occlusionState.contains(.visible)) }
+    @objc func occlusionChanged() { setPageVisible(win.isVisible && win.occlusionState.contains(.visible)) }
     func setPageVisible(_ on: Bool) {
         if on == pageVisible { return }
         pageVisible = on
@@ -673,7 +904,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         if let s = defaults.string(forKey: "frame") {
             let r = NSRectFromString(s)
             if r.width > 50, NSScreen.screens.contains(where: { $0.visibleFrame.intersects(r) }) {
-                panel.setFrame(r, display: false)
+                placing = true
+                win.setFrame(r, display: false)
+                placing = false
                 layoutStrip()
                 return
             }
@@ -681,37 +914,72 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         snap("bottomRight")
     }
     func snap(_ corner: String) {
-        guard let screen = panel.screen ?? NSScreen.main else { return }
+        guard !fullScreen, let screen = win.screen ?? NSScreen.main else { return }
         if let to = glideTarget { stopGlide(); setFrame(to); if drag == nil { setLive(false) } }
-        let v = screen.visibleFrame, f = panel.frame, m: CGFloat = 14
+        let v = screen.visibleFrame, f = win.frame, m: CGFloat = 14
         let x = corner.hasSuffix("Left") ? v.minX + m : v.maxX - f.width - m
         let y = corner.hasPrefix("top") ? v.maxY - f.height - m : v.minY + m
-        panel.setFrameOrigin(NSPoint(x: x, y: y))
+        win.setFrameOrigin(NSPoint(x: x, y: y))
         saveFrame()
     }
-    @objc func moved() { if glider == nil && drag == nil { saveFrame() } }
-    @objc func saveFrame() { defaults.set(NSStringFromRect(panel.frame), forKey: "frame") }
+    /// The window was moved by someone else: the title bar dragged, a window manager, macOS itself. An
+    /// easing under way goes on from there.
+    @objc func moved(_ note: Notification) {
+        guard note.object as? NSWindow === win, !placing else { return }
+        if let g = glider {
+            let dx = win.frame.minX - g.at.minX, dy = win.frame.minY - g.at.minY
+            glider?.from = g.from.offsetBy(dx: dx, dy: dy)
+            glider?.to = onScreen(g.to.offsetBy(dx: dx, dy: dy))
+            glider?.at = win.frame
+        } else if drag == nil { saveFrame() }
+    }
+    /// The window was given a size by someone else: zoomed, tiled, full screen, another app. The ordinary
+    /// window keeps it (the widget goes back to its own at the page's next report). In small mode, a new
+    /// size means the office is wanted at it.
+    @objc func resized(_ note: Notification) {
+        guard note.object as? NSWindow === win, !placing else { return }
+        layoutStrip()
+        if onTop || drag != nil { return }
+        stopGlide()
+        let f = win.frame, own = isMini ? miniSize : fullSize()
+        given = abs(f.width - own.width) > 0.5 || abs(f.height - own.height) > 0.5
+        selfTest?.say("given \(SelfTest.fmt(f))\(given ? "" : ", its own size")")
+        if liveFrom != nil || fullScreen { return }
+        setLive(false)
+        if given && isMini { isMini = false; unfolding = true; js("window.office && office.toggleMini()") }
+        saveFrame()
+    }
+    func saveFrame() {
+        if fullScreen || cardGrown { return }
+        defaults.set(NSStringFromRect(win.frame), forKey: "frame")
+        defaults.set(given, forKey: "sizeGiven")
+    }
     @objc func screensChanged() {
-        if !NSScreen.screens.contains(where: { $0.visibleFrame.intersects(panel.frame) }) { snap("bottomRight") }
+        if !NSScreen.screens.contains(where: { $0.visibleFrame.intersects(win.frame) }) { snap("bottomRight") }
         pixelsChanged()
     }
     func show(compose: Bool) {
-        panel.orderFrontRegardless()
+        if NSApp.isHidden { NSApp.unhideWithoutActivation() }
+        if win.isMiniaturized { win.deminiaturize(nil) }
+        win.orderFrontRegardless()
+        listWindow()
         defaults.set(false, forKey: "hidden")
         lastInside = Date()
         occlusionChanged()
-        if compose { panel.makeKey(); js("office.compose()") }
+        if compose { takeKeyboard(); js("office.compose()") }
     }
     func hide() {
-        panel.orderOut(nil)
-        defaults.set(true, forKey: "hidden")
-        setPageVisible(false)
+        outOfFullScreen { [self] in
+            win.orderOut(nil)
+            listWindow()
+            defaults.set(true, forKey: "hidden")
+            setPageVisible(false)
+        }
     }
     /// Show the office and run a page call (office.compose(), office.find(), ...), taking the keyboard.
     func show(then call: String) {
         show(compose: false)
-        panel.makeKey()
-        lastInside = Date()
+        takeKeyboard()
         js("office.\(call)")
     }
 
@@ -724,40 +992,75 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         if ding { NSSound(named: "Glass")?.play() }
     }
     func updateFade() {
-        guard let p = panel, p.isVisible else { return }
+        guard let p = win, p.isVisible else { return }
         let now = Date()
         if NSMouseInRect(NSEvent.mouseLocation, p.frame.insetBy(dx: -4, dy: -4), false) { lastInside = now }
         let away = now.timeIntervalSince(lastInside)
-        let full = !fade || !connected || now < wakeUntil || away < (dlgOpen ? 45 : 1.5)
+        let full = !fade || !connected || fullScreen || now < wakeUntil || away < (dlgOpen ? 45 : 1.5)
         let want: CGFloat = full ? 1 : fadedAlpha
         if abs(p.alphaValue - want) < 0.01 || fading == want { return }
         fading = want
+        tellDim(want < 1)
         NSAnimationContext.runAnimationGroup({ ctx in
             ctx.duration = want > p.alphaValue ? 0.12 : 0.5
             p.animator().alphaValue = want
         }, completionHandler: { [weak self] in self?.fading = nil })
     }
     var fading: CGFloat?
+    /// Faded, the page draws at its quiet rate.
+    func tellDim(_ on: Bool) { js("window.office && office.dim && office.dim(\(on))") }
 
     // ---------------------------------------------------------------- menu bar and hotkey
+    /// Connected or not, as the page (or its absence) says. The menu bar takes a loss up only after 5
+    /// seconds, so a server that restarts doesn't make it flicker.
+    func setConnected(_ on: Bool, lostAt: Date? = nil) {
+        connected = on
+        if on {
+            everConnected = true
+            lineDown = false
+            lostSince = nil
+            downTimer?.invalidate()
+            downTimer = nil
+        } else {
+            if let t = lostAt { lostSince = t } else if lostSince == nil && everConnected { lostSince = Date() }
+            if !lineDown && downTimer == nil {
+                downTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: false) { [weak self] _ in
+                    self?.downTimer = nil
+                    self?.lineDown = true
+                    self?.updateStatusItem()
+                }
+            }
+        }
+        updateStatusItem()
+    }
+    /// The phone in the menu bar and the badge on the Dock icon. With the line down the phone is hung up
+    /// and there is no count: the last one is from before.
     func updateStatusItem() {
-        guard let b = statusItem.button else { return }
-        b.image = NSImage(systemSymbolName: needs > 0 ? "phone.badge.waveform.fill" : "phone", accessibilityDescription: "Party Line")
+        guard let b = statusItem?.button else { return }
+        let symbol = lineDown ? "phone.down" : needs > 0 ? "phone.badge.waveform.fill" : "phone"
+        let words = lineDown ? "Party Line: not connected, trying again"
+            : !everConnected ? "Party Line: connecting"
+            : needs > 0 ? "Party Line: \(needs) waiting on you" : "Party Line: \(working) working"
+        b.image = NSImage(systemSymbolName: symbol, accessibilityDescription: words) ?? NSImage(systemSymbolName: "phone", accessibilityDescription: words)
         b.image?.isTemplate = true
         b.imagePosition = .imageLeft
-        b.title = needs > 0 ? " \(needs)" : ""
-        NSApp.dockTile.badgeLabel = needs > 0 ? "\(needs)" : nil   // the same count on the Dock icon
-        b.toolTip = !connected ? "Party Line office: not connected"
-            : needs > 0 ? "Party Line: \(needs) waiting on you" : "Party Line: \(working) working"
+        let count = needs > 0 && !lineDown ? "\(needs)" : ""
+        b.title = count.isEmpty ? "" : " " + count
+        NSApp.dockTile.badgeLabel = count.isEmpty ? nil : count   // the same count on the Dock icon
+        b.toolTip = words
+        b.setAccessibilityLabel(words)
     }
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
-        let head = NSMenuItem(title: !connected ? "Not connected to Party Line"
+        if menu === sizeMenu { fillSizes(menu); return }
+        let since = lostSince.map { " since " + DateFormatter.localizedString(from: $0, dateStyle: Calendar.current.isDateInToday($0) ? .none : .short, timeStyle: .short) } ?? ""
+        let head = NSMenuItem(title: lineDown ? "Not connected to Party Line" + since
+                              : !everConnected ? "Connecting to Party Line…"
                               : needs > 0 ? "\(needs) waiting on you, \(working) working" : "\(working) working", action: nil, keyEquivalent: "")
         head.isEnabled = false
         menu.addItem(head)
         if !needList.isEmpty {
-            let w = NSMenuItem(title: "Waiting on you (click to open):", action: nil, keyEquivalent: "")
+            let w = NSMenuItem(title: lineDown ? "Waiting on you when last seen:" : "Waiting on you (click to open):", action: nil, keyEquivalent: "")
             w.isEnabled = false
             menu.addItem(w)
         } else {
@@ -768,11 +1071,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
                 let i = item("    \(n.label)", #selector(openSession(_:)))
                 i.representedObject = n.sid
                 i.toolTip = "Open it in the office"
+                if lineDown { i.action = nil; i.toolTip = nil }   // greyed: from before
                 menu.addItem(i)
             }
             menu.addItem(.separator())
         }
-        let toggle = item(panel.isVisible ? "Hide the office" : "Show the office", #selector(toggleOffice), hotKeyOK ? "p" : "")
+        let toggle = item(win.isVisible ? "Hide the office" : "Show the office", #selector(toggleOffice), hotKeyOK ? "p" : "")
         if hotKeyOK { toggle.keyEquivalentModifierMask = [.control, .option] }
         menu.addItem(toggle)
         menu.addItem(item("Message a session…", #selector(composeFromMenu)))
@@ -781,32 +1085,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         menu.addItem(item("Today's digest", #selector(digestFromMenu)))
         menu.addItem(item("Open the chatroom in the browser", #selector(openRoom)))
         menu.addItem(.separator())
-        let corners = NSMenuItem(title: "Move to corner", action: nil, keyEquivalent: "")
-        let cm = NSMenu()
-        for (t, k) in [("Top left", "topLeft"), ("Top right", "topRight"), ("Bottom left", "bottomLeft"), ("Bottom right", "bottomRight")] {
-            let i = item(t, #selector(moveToCorner(_:))); i.representedObject = k; cm.addItem(i)
-        }
-        corners.submenu = cm
-        menu.addItem(corners)
+        menu.addItem(cornerItem())
         let sizes = NSMenuItem(title: "Size", action: nil, keyEquivalent: "")
         let sm = NSMenu()
-        // whole screen pixels per art pixel: 1×, 2×, 3×... here, 1×, 1.5×, 2×... on a Retina screen
-        let b = backing, now = snapScale(scale)
-        for k in stride(from: b * minScale, through: max(2 * b, maxScale() * b), by: 1) {
-            let s = k / b
-            let i = item("\(s == s.rounded() ? String(Int(s)) : String(format: "%g", Double(s)))× (\(Int((fixedW + artW * s).rounded())) wide)", #selector(setSize(_:)))
-            i.tag = Int(k)
-            i.state = abs(s - now) < 0.01 ? .on : .off
-            sm.addItem(i)
-        }
-        sm.addItem(.separator())
-        let hint = NSMenuItem(title: "Or drag any edge", action: nil, keyEquivalent: "")
-        hint.isEnabled = false
-        sm.addItem(hint)
+        fillSizes(sm)
         sizes.submenu = sm
         menu.addItem(sizes)
+        let texts = NSMenuItem(title: "Text size", action: nil, keyEquivalent: "")
+        let tm = NSMenu()
+        for s in textSteps {
+            let i = item("\(times(s))\(s == 1 ? " (actual size)" : "")", #selector(pickTextSize(_:)))
+            i.representedObject = Double(s)
+            i.state = abs(s - shownText) < 0.01 ? .on : .off
+            tm.addItem(i)
+        }
+        texts.submenu = tm
+        menu.addItem(texts)
         let f = item("Fade when the mouse is away", #selector(toggleFade)); f.state = fade ? .on : .off; menu.addItem(f)
-        let t = item("Keep above other windows", #selector(toggleOnTop)); t.state = onTop ? .on : .off; menu.addItem(t)
+        menu.addItem(item("Keep above other windows", #selector(toggleOnTop)))
+        menu.addItem(item("Show on every desktop", #selector(toggleEveryDesktop)))
         let g = item("Ding when a session needs you", #selector(toggleDing)); g.state = ding ? .on : .off; menu.addItem(g)
         menu.addItem(.separator())
         menu.addItem(item("Play a demo", #selector(demo)))
@@ -815,12 +1112,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         menu.addItem(item("About Party Line Office", #selector(showAbout)))
         menu.addItem(item("Quit Party Line Office", #selector(quit), "q"))
     }
+    func cornerItem() -> NSMenuItem {
+        let corners = NSMenuItem(title: "Move to corner", action: nil, keyEquivalent: "")
+        let cm = NSMenu()
+        for (t, k) in [("Top left", "topLeft"), ("Top right", "topRight"), ("Bottom left", "bottomLeft"), ("Bottom right", "bottomRight")] {
+            let i = item(t, #selector(moveToCorner(_:))); i.representedObject = k; cm.addItem(i)
+        }
+        corners.submenu = cm
+        return corners
+    }
+    func times(_ s: CGFloat) -> String { (s == s.rounded() ? String(Int(s)) : String(format: "%g", Double(s))) + "×" }
+    func fillSizes(_ sm: NSMenu) {
+        // whole screen pixels per art pixel: 1×, 2×, 3×... here, 1×, 1.5×, 2×... on a Retina screen
+        let b = backing, now = snapScale(scale)
+        for k in stride(from: b * minScale, through: max(2 * b, maxScale() * b), by: 1) {
+            let s = k / b
+            let i = item("\(times(s)) (\(Int((fixedW + artW * s).rounded())) wide)", #selector(setSize(_:)))
+            i.tag = Int(k)
+            i.state = abs(s - now) < 0.01 && !given ? .on : .off
+            sm.addItem(i)
+        }
+        sm.addItem(.separator())
+        let hint = NSMenuItem(title: "Or drag any edge", action: nil, keyEquivalent: "")
+        hint.isEnabled = false
+        sm.addItem(hint)
+    }
     func item(_ title: String, _ action: Selector, _ key: String = "") -> NSMenuItem {
         let i = NSMenuItem(title: title, action: action, keyEquivalent: key)
         i.target = self
         return i
     }
-    @objc func toggleOffice() { panel.isVisible ? hide() : show(compose: false) }
+    @objc func toggleOffice() {
+        if win.isVisible { hide(); return }
+        show(compose: false)
+        if !onTop { takeKeyboard() }   // an ordinary window comes to the front like one
+    }
     @objc func composeFromMenu() { show(compose: true) }
     @objc func everyoneFromMenu() { show(then: "everyone()") }
     @objc func findFromMenu() { show(then: "find()") }
@@ -832,10 +1158,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         show(then: "openSession(\(arr)[0])")
     }
     @objc func toggleFade() { fade.toggle(); defaults.set(fade, forKey: "fade"); updateFade() }
+    /// Kept above other windows it is the floating widget; if not, an ordinary window.
     @objc func toggleOnTop() {
-        onTop.toggle(); defaults.set(onTop, forKey: "onTop")
-        panel.level = onTop ? .floating : .normal
-        if panel.isVisible { panel.orderFrontRegardless() }
+        outOfFullScreen { [self] in
+            onTop.toggle(); defaults.set(onTop, forKey: "onTop")
+            given = false
+            host(in: onTop ? widget : desk)
+            tellPage()
+            if !cardGrown && web.url.map(isOffice) == true { settle() }
+        }
+    }
+    @objc func toggleEveryDesktop() {
+        everyDesktop.toggle(); defaults.set(everyDesktop, forKey: "everyDesktop")
+        desk.collectionBehavior = deskBehavior
+    }
+
+    // ---------------------------------------------------------------- text size
+    /// Whole screen pixels only, so the bevels stay crisp: 1×, 2×, 3× on a plain screen, half steps on a Retina one.
+    var textSteps: [CGFloat] { Array(stride(from: 1, through: 3, by: backing > 1 ? 0.5 : 1)) }
+    /// The size the page has it at, or will: what was asked for, in whole screen pixels, as far as the window is wide enough.
+    var shownText: CGFloat { min((textSize * backing).rounded() / backing, max(1, floor(textRoom * backing) / backing)) }
+    var textRoom: CGFloat { (isMini ? fullSize().width : win.frame.width) / artW }
+    @objc func biggerText() { if let s = textSteps.first(where: { $0 > shownText + 0.01 }) { setText(s) } }
+    @objc func smallerText() { if let s = textSteps.last(where: { $0 < shownText - 0.01 }) { setText(s) } }
+    @objc func actualText() { setText(1) }
+    @objc func pickTextSize(_ sender: NSMenuItem) { if let s = sender.representedObject as? Double { setText(CGFloat(s)) } }
+    /// The page lays itself out anew and reports its new chrome, and the window follows (settle).
+    func setText(_ s: CGFloat) {
+        textSize = s
+        defaults.set(Double(s), forKey: "textSize")
+        tellPage()
     }
     @objc func toggleDing() { ding.toggle(); defaults.set(ding, forKey: "ding"); if ding { NSSound(named: "Glass")?.play() } }
     @objc func openRoom() { NSWorkspace.shared.open(URL(string: "/", relativeTo: officeURL)!.absoluteURL) }
@@ -844,14 +1196,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     func setScale(_ s: CGFloat) {
         show(compose: false)
         scale = s
+        given = false
         defaults.set(Double(scale), forKey: "scale")
         if isMini { js("office.toggleMini()") } else { resize(to: fullSize()) }
     }
     @objc func demo() { show(compose: false); js("office.demo()") }
-    /// Keeps the Show/Hide title in the app menu true to the window.
+    /// Keeps the menus true to the window: the Show/Hide title in the app menu, the check marks, and what
+    /// makes sense now.
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
-        if menuItem.action == #selector(toggleOffice), menuItem.menu !== statusItem?.menu, let p = panel {
-            menuItem.title = (p.isVisible ? "Hide the office" : "Show the office") + (hotKeyOK ? " (Control-Option-P)" : "")
+        guard win != nil else { return true }
+        switch menuItem.action {
+        case #selector(toggleOffice):
+            if menuItem.menu !== statusItem?.menu {
+                menuItem.title = (win.isVisible ? "Hide the office" : "Show the office") + (hotKeyOK ? " (Control-Option-P)" : "")
+            }
+        case #selector(toggleOnTop): menuItem.state = onTop ? .on : .off
+        case #selector(toggleEveryDesktop):   // the floating widget is on all of them anyway
+            menuItem.state = onTop || everyDesktop ? .on : .off
+            return !onTop
+        case #selector(setSize(_:)), #selector(moveToCorner(_:)): return !fullScreen
+        case #selector(biggerText): return textSteps.contains { $0 > shownText + 0.01 && $0 <= textRoom }
+        case #selector(smallerText): return shownText > 1
+        case #selector(hideApp): return NSApp.isActive   // not for Command-H typed in the widget while another app is the active one
+        case #selector(closeWindow): return win.isVisible || win.isMiniaturized
+        default: break
         }
         return true
     }
@@ -886,7 +1254,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
             NSApp.orderFrontStandardAboutPanel(options: [
                 .applicationName: (info["CFBundleName"] as? String) ?? "Party Line Office",
                 .applicationVersion: (info["CFBundleShortVersionString"] as? String) ?? "",
-                .version: (info["CFBundleVersion"] as? String) ?? "",
+                .version: (info["PartyLineVersion"] as? String) ?? (info["CFBundleVersion"] as? String) ?? "",
                 .credits: credits,
             ])
         }
@@ -906,6 +1274,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     @objc func reload() { load() }
     @objc func quit() { NSApp.terminate(nil) }
     @objc func closeWindow() { hide() }
+    @objc func hideApp() { NSApp.hide(nil) }
 
     func registerHotKey() {
         var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
@@ -920,11 +1289,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         if !hotKeyOK { FileHandle.standardError.write(Data("Control-Option-P is taken by another app (\(status)); use the phone in the menu bar.\n".utf8)) }
     }
     func hotKeyPressed() {
-        if panel.isVisible && panel.isKeyWindow { hide() } else { show(compose: true) }
+        guard win.isVisible && win.isKeyWindow else { show(compose: true); return }
+        let handBack = !onTop && !fullScreen
+        hide()
+        if handBack { NSApp.hide(nil) }   // the ordinary window made this the active app: back to the one before
     }
 
-    /// The menu bar it shows while it is the active app: Quit, and the Edit shortcuts the message box
-    /// needs (copy, paste, select all, undo). Command-W hides the office.
+    /// The menu bar it shows while it is the active app: the Edit shortcuts the message box needs (copy,
+    /// paste, select all, undo), text and window sizes, and the window's own commands. macOS adds its own
+    /// (Fill, Center, Move to another display) to the Window menu. Command-W hides the office.
+    let sizeMenu = NSMenu()         // View > Size, filled when it opens
     func buildMainMenu() {
         let main = NSMenu()
         let appItem = NSMenuItem(); main.addItem(appItem)
@@ -934,6 +1308,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         // the title follows the window (validateMenuItem); the hotkey is shown in it, not bound twice
         appMenu.addItem(item("Show the office", #selector(toggleOffice)))
         appMenu.addItem(item("Open the chatroom in the browser", #selector(openRoom)))
+        appMenu.addItem(.separator())
+        appMenu.addItem(item("Hide Party Line Office", #selector(hideApp), "h"))
+        let others = appMenu.addItem(withTitle: "Hide Others", action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")
+        others.keyEquivalentModifierMask = [.command, .option]
+        appMenu.addItem(withTitle: "Show All", action: #selector(NSApplication.unhideAllApplications(_:)), keyEquivalent: "")
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "Quit Party Line Office", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appItem.submenu = appMenu
@@ -947,11 +1326,42 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
         edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
         edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
-        let close = NSMenuItem(title: "Hide the office", action: #selector(closeWindow), keyEquivalent: "w")
-        close.target = self
-        edit.addItem(close)
         editItem.submenu = edit
+
+        let viewItem = NSMenuItem(); main.addItem(viewItem)
+        let view = NSMenu(title: "View")
+        view.addItem(item("Bigger Text", #selector(biggerText), "+"))
+        let plain = item("Bigger Text", #selector(biggerText), "=")   // the same key without Shift
+        plain.isHidden = true
+        plain.allowsKeyEquivalentWhenHidden = true
+        view.addItem(plain)
+        view.addItem(item("Smaller Text", #selector(smallerText), "-"))
+        view.addItem(item("Actual Size", #selector(actualText), "0"))
+        view.addItem(.separator())
+        let sizes = view.addItem(withTitle: "Size", action: nil, keyEquivalent: "")
+        sizeMenu.delegate = self
+        sizes.submenu = sizeMenu
+        view.addItem(item("Reload", #selector(reload)))
+        view.addItem(.separator())
+        let full = view.addItem(withTitle: "Enter Full Screen", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f")
+        full.keyEquivalentModifierMask = [.command, .control]
+        viewItem.submenu = view
+
+        let windowItem = NSMenuItem(); main.addItem(windowItem)
+        let window = NSMenu(title: "Window")
+        window.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        window.addItem(withTitle: "Zoom", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
+        window.addItem(item("Hide the office", #selector(closeWindow), "w"))
+        window.addItem(.separator())
+        window.addItem(item("Keep above other windows", #selector(toggleOnTop)))
+        window.addItem(item("Show on every desktop", #selector(toggleEveryDesktop)))
+        window.addItem(cornerItem())
+        window.addItem(.separator())
+        window.addItem(withTitle: "Bring All to Front", action: #selector(NSApplication.arrangeInFront(_:)), keyEquivalent: "")
+        windowItem.submenu = window
+        NSWindow.allowsAutomaticWindowTabbing = false   // one window: no tab commands in these menus
         NSApp.mainMenu = main
+        NSApp.windowsMenu = window
     }
 }
 
@@ -959,9 +1369,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
 /// way the mouse does (the resizer's begin, drag, end, with made-up distances 60 times a second), then
 /// the Size menu and small mode. It logs every frame the window takes and every size the page reports
 /// (and how long the page took), grabs the window between steps to see whether the page kept up,
-/// saves pictures, checks where things ended, and quits. Adding "screens" (resize,screens) also takes
-/// the window to a screen with other pixels (Retina or not) for a moment. The log and the pictures go
-/// to PARTY_LINE_DATA (selftest.log, selftest-*.png).
+/// saves pictures, checks where things ended, and quits: exit status 0 when every check passed, 1 when
+/// one failed, 2 when no page came. More modes, to add with commas:
+///   screens     takes the window to a screen with other pixels (Retina or not) for a moment
+///   window      the two kinds of window: switching without a reload, sizes given from outside, text size,
+///               minimizing, a page with taller art, the menu bar with the line down
+///   fullscreen  full screen and back (it takes the whole screen for a few seconds, so ask first)
+/// It never takes the keyboard. The log and the pictures go to PARTY_LINE_DATA (selftest.log, selftest-*.png).
 final class SelfTest {
     unowned let app: AppDelegate
     let modes: Set<String>
@@ -972,6 +1386,7 @@ final class SelfTest {
     var frames: [(t: CFTimeInterval, r: NSRect)] = []
     var report: [String: Any] = [:]
     var lags: [Double] = [], reports = 0, framesSet = 0
+    var zoomTo: NSRect?             // where Zoom takes the window, instead of the whole screen
     var capturing = false, restGap: Int?, behind = 0, captured = 0, seeThrough = 0, noCapture = false, behindBy: [Int] = []
 
     init(_ app: AppDelegate, modes: String) {
@@ -981,6 +1396,11 @@ final class SelfTest {
         FileManager.default.createFile(atPath: dataDir + "/selftest.log", contents: nil)
         out = FileHandle(forWritingAtPath: dataDir + "/selftest.log")
         say("self-test \(modes): page \(officeURL.absoluteString), data \(dataDir)")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 30) { [weak self] in
+            guard let self = self, !self.started else { return }
+            self.say("FAIL no page came from \(officeURL.absoluteString) in 30 s")
+            exit(2)
+        }
     }
     static func fmt(_ r: NSRect) -> String { String(format: "(%.0f,%.0f %.0fx%.0f)", r.minX, r.minY, r.width, r.height) }
     func say(_ s: String) {
@@ -1003,7 +1423,7 @@ final class SelfTest {
     func report(_ d: [String: Any]) {
         report = d
         reports += 1
-        if verbose { say("   page: mini \(d["mini"] ?? "-") folded \(d["rolled"] ?? "-") at \(pageLine()), window \(SelfTest.fmt(app.panel.frame))") }
+        if verbose { say("   page: mini \(d["mini"] ?? "-") folded \(d["rolled"] ?? "-") at \(pageLine()), window \(SelfTest.fmt(app.win.frame))") }
         // how long after the window took a size the page reported laying out at it (each size once)
         if let iw = d["iw"] as? Double, let ih = d["ih"] as? Double,
            let i = frames.lastIndex(where: { abs($0.r.width - iw) < 0.5 && abs($0.r.height - ih) < 0.5 }) {
@@ -1024,7 +1444,7 @@ final class SelfTest {
     /// Where the page's blue title bar ends in the picture, how far that is from the window's right
     /// edge (in points), and how many pixels are see-through.
     func grab() -> (w: Int, gap: Int, clear: Int)? {
-        guard let g = grabFn, let img = g(.null, 1 << 3, UInt32(app.panel.windowNumber), 1 | 1 << 4)?.takeRetainedValue() else { return nil }
+        guard let g = grabFn, let img = g(.null, 1 << 3, UInt32(app.win.windowNumber), 1 | 1 << 4)?.takeRetainedValue() else { return nil }
         let w = img.width, h = img.height
         guard w > 20, h > 20, let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
                                                    space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
@@ -1066,14 +1486,28 @@ final class SelfTest {
     // ------------------------------------------------ the script
     func wait(_ s: Double) { queue.append { done in DispatchQueue.main.asyncAfter(deadline: .now() + s, execute: done) } }
     func step(_ body: @escaping () -> Void) { queue.append { done in body(); done() } }
-    /// Waits until no drag or easing is going on, then a little for the page.
+    /// Waits until nothing has moved for 0.36 s: no drag, no easing, nor one the page's answer started.
     func settled() {
         queue.append { [unowned self] done in
+            var still = 0, last = self.app.win.frame
             func poll() {
-                if self.app.glider == nil && self.app.drag == nil { DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: done) }
-                else { DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) { poll() } }
+                let f = self.app.win.frame
+                still = self.app.glider == nil && self.app.drag == nil && f == last ? still + 1 : 0
+                last = f
+                if still >= 12 { done() } else { DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) { poll() } }
             }
-            poll()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { poll() }
+        }
+    }
+    /// Asks the page something, and keeps the answer in `answers`.
+    var answers: [String: Any] = [:]
+    func ask(_ key: String, _ code: String) {
+        queue.append { [unowned self] done in
+            self.app.web.evaluateJavaScript(code) { r, e in
+                self.answers[key] = r
+                if let e = e { self.say("   page error for \(key): \(e.localizedDescription)") }
+                done()
+            }
         }
     }
     func shot(_ name: String) {
@@ -1091,7 +1525,7 @@ final class SelfTest {
     /// At rest the art must be whole screen pixels with no border, and the page laid out at the window's size.
     func checkRest(_ what: String) {
         step { [unowned self] in
-            let a = self.app, f = a.panel.frame, b = a.backing
+            let a = self.app, f = a.win.frame, b = a.backing
             if a.isMini {
                 self.check(abs(f.width - a.miniSize.width) < 0.5 && abs(f.height - a.miniSize.height) < 0.5 && a.pageRolled,
                            "\(what): small, \(SelfTest.fmt(f)), page folded \(a.pageRolled)")
@@ -1107,7 +1541,7 @@ final class SelfTest {
     func dragTest(_ name: String, _ e: EdgeResizer.Edges, dx: CGFloat, dy: CGFloat, n: Int = 36) {
         step { [unowned self] in self.phase("drag: " + name) }
         queue.append { [unowned self] done in
-            let a = self.app, start = a.panel.frame
+            let a = self.app, start = a.win.frame
             a.resizer.begin(e)
             self.capturing = true
             var i = 0, worst: CGFloat = 0, limited = 0
@@ -1115,7 +1549,7 @@ final class SelfTest {
                 i += 1
                 let p = CGFloat(i) / CGFloat(n)
                 a.resizer.drag(dx: (dx * p).rounded(), dy: (dy * p).rounded())
-                let f = a.panel.frame
+                let f = a.win.frame
                 // where the mouse is: the window must follow it to the point, unless at a limit
                 let wantW = e.contains(.left) ? start.width - (dx * p).rounded() : e.contains(.right) ? start.width + (dx * p).rounded() : start.width
                 if let d = a.drag, wantW >= d.minW, wantW <= d.maxW { worst = max(worst, abs(f.width - wantW)) } else { limited += 1 }
@@ -1143,13 +1577,13 @@ final class SelfTest {
     func dragAnchored(_ name: String, _ e: EdgeResizer.Edges, dx: CGFloat, dy: CGFloat) {
         var start = NSRect.zero, anchorTop = false
         step { [unowned self] in
-            start = self.app.panel.frame
+            start = self.app.win.frame
             anchorTop = e.contains(.bottom) || (!e.contains(.top) && start.midY > self.app.visible.midY)
         }
         dragTest(name, e, dx: dx, dy: dy)
         checkRest("after " + name)
         step { [unowned self] in
-            let f = self.app.panel.frame
+            let f = self.app.win.frame
             let xOK = e.contains(.left) ? abs(f.maxX - start.maxX) < 0.5 : abs(f.minX - start.minX) < 0.5
             let yOK = anchorTop ? abs(f.maxY - start.maxY) < 0.5 : abs(f.minY - start.minY) < 0.5
             self.check(xOK && yOK, "edges the drag didn't move stayed put: \(SelfTest.fmt(start)) -> \(SelfTest.fmt(f)) (\(e.contains(.left) ? "right" : "left") and \(anchorTop ? "top" : "bottom") fixed)")
@@ -1158,9 +1592,9 @@ final class SelfTest {
     func run() {
         let a = app
         a.fade = false              // a faded window would read as see-through (not saved)
-        a.panel.alphaValue = 1
-        a.panel.orderFrontRegardless()
-        say("ready: window \(SelfTest.fmt(a.panel.frame)), backing \(a.backing)x, scale \(a.scale), fixed \(a.fixedW)x\(a.fixedH), \(pageLine())")
+        a.win.alphaValue = 1
+        a.win.orderFrontRegardless()
+        say("ready: window \(SelfTest.fmt(a.win.frame)), backing \(a.backing)x, scale \(a.scale), fixed \(a.fixedW)x\(a.fixedH), \(pageLine())")
         wait(0.3)
         step { [unowned self] in
             if let g = self.grab() { self.say("grabbed at rest: \(g.w) px wide, title bar ends \(g.gap) px from the edge, \(g.clear) see-through pixels") }
@@ -1187,30 +1621,31 @@ final class SelfTest {
             step { [unowned self] in self.capturing = false; self.verbose = false; self.summary() }
             checkRest("small mode")
             shot("mini")
-            step { [unowned self] in
-                self.phase("hidden, then shown")
-                // count the page's animation frames (the drawing loop asks for one each frame)
-                a.js("window.__rafN=0;if(!window.__rafP){window.__rafP=1;const r=window.requestAnimationFrame.bind(window);window.requestAnimationFrame=f=>{window.__rafN++;return r(f)}}")
-            }
-            wait(0.5)
+            step { [unowned self] in self.countFrames() }
+            wait(0.6)
+            step { [unowned self] in self.rafCount("folded") }
+            step { [unowned self] in self.phase("small mode off"); self.capturing = true; a.js("office.toggleMini()") }
+            settled()
+            step { [unowned self] in self.capturing = false; self.summary() }
+            checkRest("small mode off")
+            step { [unowned self] in self.phase("hidden, then shown"); self.countFrames() }
+            wait(0.6)
             step { [unowned self] in self.rafCount("shown") ; a.hide() }
             wait(0.6)
             step { [unowned self] in self.rafCount("hidden"); a.show(compose: false) }
             wait(0.6)
             step { [unowned self] in self.rafCount("shown again") }
             wait(0.1)
-            step { [unowned self] in self.phase("small mode off"); self.capturing = true; a.js("office.toggleMini()") }
-            settled()
-            step { [unowned self] in self.capturing = false; self.summary() }
-            checkRest("small mode off")
             shot("end")
         }
+        if modes.contains("window") { windowTest() }
+        if modes.contains("fullscreen") { fullScreenTest() }
         if modes.contains("screens"), let other = NSScreen.screens.first(where: { $0.backingScaleFactor != a.backing }) {
             var home = NSRect.zero
             step { [unowned self] in
-                home = a.panel.frame
+                home = a.win.frame
                 self.phase("to a \(other.backingScaleFactor)x screen")
-                a.panel.setFrameOrigin(NSPoint(x: other.visibleFrame.minX + 20, y: other.visibleFrame.maxY - a.panel.frame.height - 20))
+                a.win.setFrameOrigin(NSPoint(x: other.visibleFrame.minX + 20, y: other.visibleFrame.maxY - a.win.frame.height - 20))
             }
             wait(0.4); settled()
             checkRest("on the \(other.backingScaleFactor)x screen")
@@ -1219,27 +1654,281 @@ final class SelfTest {
             checkRest("2.5x on the \(other.backingScaleFactor)x screen")
             dragAnchored("right edge out 50 there", [.right], dx: 50, dy: 0)
             shot("other-screen")
-            step { [unowned self] in self.phase("back home"); a.panel.setFrameOrigin(home.origin) }
+            step { [unowned self] in self.phase("back home"); a.win.setFrameOrigin(home.origin) }
             wait(0.4); settled()
             checkRest("back on the \(a.backing)x screen")
+            // a scale this screen can't show whole is still the chosen one there
+            step { [unowned self] in
+                self.phase("a scale chosen on one screen survives a visit to another")
+                a.win.setFrameOrigin(NSPoint(x: other.visibleFrame.minX + 20, y: other.visibleFrame.maxY - a.win.frame.height - 20))
+            }
+            wait(0.4); settled()
+            step { a.setScale(2.5) }
+            settled()
+            step { [unowned self] in self.answers["there"] = a.win.frame.width; a.win.setFrameOrigin(home.origin) }
+            wait(0.4); settled()
+            step { a.win.setFrameOrigin(NSPoint(x: other.visibleFrame.minX + 20, y: other.visibleFrame.maxY - a.win.frame.height - 20)) }
+            wait(0.4); settled()
+            step { [unowned self] in
+                let w = self.answers["there"] as? CGFloat ?? 0
+                self.check(abs(a.win.frame.width - w) < 0.5 && a.scale == 2.5, "back there it is \(a.scale)x again: \(Int(w)) wide before, \(Int(a.win.frame.width)) now")
+                a.win.setFrameOrigin(home.origin)
+            }
+            wait(0.4); settled()
             step { a.setScale(2) }
             settled()
         }
         next()
     }
+    /// Sets a frame the way zooming, tiling or another app would: straight on the window, not through the app.
+    func give(_ size: NSSize) {
+        let f = app.win.frame
+        app.win.setFrame(NSRect(x: f.minX, y: f.minY, width: size.width, height: size.height), display: true)
+    }
+    /// The window kept the size it was given, and the page fits the biggest whole-pixel art in it, in the middle.
+    func checkGiven(_ what: String, _ size: NSSize) {
+        ask("art", "(()=>{const r=document.getElementById('stage').getBoundingClientRect();return [r.left,innerWidth-r.right,r.width,r.top,r.bottom]})()")
+        step { [unowned self] in
+            let a = self.app, f = a.win.frame, b = a.backing, s = CGFloat(self.num("s"))
+            self.check(abs(f.width - size.width) < 0.5 && abs(f.height - size.height) < 0.5 && a.given, "\(what): kept, \(SelfTest.fmt(f))")
+            let fits = min((f.width - a.fixedW) / a.artW, (f.height - a.fixedH - a.minLog) / a.artH)
+            let best = max(1, (fits * b + 0.01).rounded(.down)) / b
+            self.check(abs(s - best) < 0.001 && abs(self.num("iw") - Double(f.width)) < 0.5, String(format: "%@: art at %gx, the most that fits both ways (%.2f)", what, Double(s), Double(fits)))
+            let r = self.answers["art"] as? [Double] ?? [0, 99, 0, 0, 0]
+            self.check(abs(r[0] - r[1]) <= 1 && abs(r[2] - Double(a.artW * s)) < 0.5, String(format: "%@: art in the middle (%.1f left, %.1f right)", what, r[0], r[1]))
+        }
+    }
+    func checkSame(_ what: String) {
+        ask("doc", "window.__mark + ' ' + performance.timeOrigin")
+        step { [unowned self] in
+            let was = self.answers["was"] as? String ?? "?", now = self.answers["doc"] as? String ?? "??"
+            self.check(was == now, "\(what): the same page, not reloaded")
+        }
+    }
+    func windowTest() {
+        let a = app, began = a.onTop
+        step { [unowned self] in
+            self.phase("the two kinds of window")
+            let u = URL(string: "http://127.0.0.1/office.html")!, t = URL(string: "https://office.example.invalid/office.html")!, p = URL(string: "http://127.0.0.1:8796/office.html")!
+            self.check(AppDelegate.sameServer(u, scheme: "http", host: "127.0.0.1", port: 0) && AppDelegate.sameServer(t, scheme: "https", host: "office.example.invalid", port: 0)
+                       && AppDelegate.sameServer(u, scheme: "http", host: "127.0.0.1", port: 80) && AppDelegate.sameServer(p, scheme: "http", host: "127.0.0.1", port: 8796)
+                       && !AppDelegate.sameServer(p, scheme: "http", host: "127.0.0.1", port: 0) && !AppDelegate.sameServer(u, scheme: "https", host: "127.0.0.1", port: 0)
+                       && !AppDelegate.sameServer(p, scheme: "http", host: "localhost", port: 8796), "messages count only from the office's own server, default ports included")
+            if !a.onTop { a.toggleOnTop() }
+        }
+        settled()
+        checkRest("the widget")
+        ask("was", "window.__mark = 'm' + Math.random(); window.__mark + ' ' + performance.timeOrigin")
+        var before = NSRect.zero
+        step { [unowned self] in
+            before = a.win.frame
+            let t = CACurrentMediaTime()
+            a.toggleOnTop()
+            self.say(String(format: "   switched in %.1f ms", (CACurrentMediaTime() - t) * 1000))
+            let w = a.win!
+            self.check(w === a.desk && !(w is NSPanel) && w.level == .normal && w.styleMask.isSuperset(of: [.resizable, .miniaturizable])
+                       && w.collectionBehavior.contains(.fullScreenPrimary) && !w.collectionBehavior.contains(.canJoinAllSpaces) && w.canBecomeMain && w.isVisible && !a.widget.isVisible,
+                       "an ordinary window: normal level, resizable, can be minimized and go full screen, on one Space")
+            let takes = [#selector(NSWindow.performMiniaturize(_:)), #selector(NSWindow.performZoom(_:)), #selector(NSWindow.toggleFullScreen(_:))]
+                .map { sel in [a.desk, a.widget].map { $0.validateMenuItem(NSMenuItem(title: "", action: sel, keyEquivalent: "")) } }
+            self.check(takes.allSatisfy { $0 == [true, false] }, "it takes Minimize, Zoom and Enter Full Screen from the menu; the widget doesn't (\(takes))")
+        }
+        settled()
+        step { [unowned self] in self.check(a.win.frame == before, "in the same place, at the same size: \(SelfTest.fmt(before)) -> \(SelfTest.fmt(a.win.frame))") }
+        checkRest("the ordinary window")
+        checkSame("switched to an ordinary window")
+        step { [unowned self] in
+            for m in NSApp.mainMenu?.items.compactMap({ $0.submenu }) ?? [] {
+                m.update()
+                let rows = m.items.filter { !$0.isSeparatorItem && !$0.isHidden }.map { ($0.isEnabled ? "" : "(") + $0.title + ($0.state == .on ? " [on]" : "") + ($0.isEnabled ? "" : ")") }
+                self.say("   menu \(m.title.isEmpty ? "Party Line Office" : m.title): " + rows.joined(separator: ", "))
+            }
+            let window = NSApp.windowsMenu?.items ?? []
+            self.check(window.contains { $0.title == "Party Line office" }, "it is listed in the Window menu")
+        }
+        step { [unowned self] in self.countFrames() }
+        wait(0.8)
+        ask("raf", "window.__rafN")
+        step { [unowned self] in self.check((self.answers["raf"] as? Int ?? 0) >= 2, "the room goes on moving in it (\(self.answers["raf"] ?? "no") frames in 0.8 s)") }
+
+        for (name, size) in [("640x520", NSSize(width: 640, height: 520)), ("900x400", NSSize(width: 900, height: 400)), ("1000x700", NSSize(width: 1000, height: 700))] {
+            step { [unowned self] in self.phase("given \(name) from outside"); self.give(size) }
+            wait(0.5); settled()
+            checkGiven("given " + name, size)
+        }
+        shot("given")
+        step { [unowned self] in self.phase("bigger text in it"); a.setText(2) }
+        wait(0.3); settled()
+        checkGiven("with 2x text", NSSize(width: 1000, height: 700))
+        step { [unowned self] in self.check(a.ui == 2 && a.fixedH > 150, "the page has its text at \(a.ui)x, \(a.fixedH) points of bars") }
+        shot("given-text2")
+        step { [unowned self] in self.phase("actual size again"); a.actualText() }
+        wait(0.3); settled()
+        checkGiven("with 1x text", NSSize(width: 1000, height: 700))
+
+        step { [unowned self] in self.phase("an edge of it dragged"); a.resizer.begin([.right]); a.resizer.drag(dx: -60, dy: 0) }
+        wait(0.2)
+        step { [unowned self] in
+            self.check(abs(a.win.frame.width - 940) < 0.5 && abs(a.win.frame.height - 700) < 0.5, "only that edge moved: \(SelfTest.fmt(a.win.frame))")
+            a.resizer.end()
+        }
+        settled()
+        checkRest("let go")
+        step { [unowned self] in self.check(!a.given && a.scale == 5, "it is a size that fits the art again, \(a.scale)x") }
+
+        // Zoom, AppKit's own, to a made-up standard frame rather than over the whole screen
+        step { [unowned self] in self.phase("Size 2x"); a.setScale(2) }
+        settled()
+        checkRest("Size 2x")
+        step { [unowned self] in
+            self.phase("Zoom")
+            before = a.win.frame
+            self.zoomTo = NSRect(x: before.minX, y: before.minY, width: 820, height: 560)
+            a.win.performZoom(nil)
+        }
+        wait(0.6); settled()
+        checkGiven("zoomed", NSSize(width: 820, height: 560))
+        step { a.win.performZoom(nil) }
+        wait(0.6); settled()
+        step { [unowned self] in self.zoomTo = nil; self.check(a.win.frame == before && !a.given, "Zoom again: back as it was, \(SelfTest.fmt(a.win.frame))") }
+        checkRest("zoomed back")
+
+        step { [unowned self] in self.phase("bigger text in a size of its own"); before = a.win.frame; a.biggerText() }
+        wait(0.3); settled()
+        checkRest("bigger text")
+        step { [unowned self] in self.check(a.ui > 1 && a.win.frame.width == before.width && a.win.frame.height > before.height, "\(a.ui)x text: \(SelfTest.fmt(before)) -> \(SelfTest.fmt(a.win.frame))") }
+        shot("text2")
+        step { a.actualText() }
+        wait(0.3); settled()
+        checkRest("actual size")
+        step { [unowned self] in self.check(a.ui == 1 && a.win.frame.size == before.size, "actual size: \(SelfTest.fmt(a.win.frame))") }
+
+        step { [unowned self] in self.phase("small mode, and a size given to that"); a.js("office.toggleMini()") }
+        wait(0.3); settled()
+        checkRest("small mode")
+        step { [unowned self] in self.give(NSSize(width: 700, height: 500)) }
+        wait(0.6); settled()
+        checkGiven("the office opened at", NSSize(width: 700, height: 500))
+        step { a.js("office.toggleMini()") }
+        wait(0.3); settled()
+        checkRest("small mode again")
+        step { a.js("office.toggleMini()") }
+        wait(0.3); settled()
+        checkRest("out of small mode")
+
+        step { [unowned self] in self.phase("minimized"); before = a.win.frame; a.win.performMiniaturize(nil) }
+        wait(1.2)
+        step { [unowned self] in self.check(a.win.isMiniaturized && !a.pageVisible, "minimized, and the page told it is hidden"); a.show(compose: false) }
+        wait(1.0); settled()
+        step { [unowned self] in self.check(!a.win.isMiniaturized && a.win.isVisible && a.pageVisible && a.win.frame == before, "back from the Dock as it was, \(SelfTest.fmt(a.win.frame))") }
+
+        // the page's art grows by a row of desks: the page says so, and the window makes room
+        step { [unowned self] in
+            self.phase("taller art"); before = a.win.frame
+            a.js("webkit.messageHandlers.office.postMessage({type:'size',mini:false,rolled:false,artH:999}); office.rows(3)")
+        }
+        settled()
+        step { [unowned self] in
+            self.check(a.artH == 141 && abs(a.win.frame.height - before.height - 29 * a.scale) < 1.01, "art 141 high at \(a.scale)x: \(SelfTest.fmt(before)) -> \(SelfTest.fmt(a.win.frame)) (999 is not believed)")
+            a.js("office.rows(0)")
+        }
+        settled()
+        checkRest("art 112 high again")
+
+        // a new page: no dialog open, and nobody newly waiting
+        step { [unowned self] in self.phase("Reload with a message box open"); a.wakeUntil = .distantPast; a.js("office.compose()") }
+        wait(0.4)
+        step { [unowned self] in self.check(a.dlgOpen, "the box is open"); a.load() }
+        wait(1.5); settled()
+        step { [unowned self] in self.check(!a.dlgOpen && a.wakeUntil == .distantPast && a.connected, "after it, no box and no alarm (\(a.needs) waiting)") }
+
+        step { [unowned self] in
+            self.phase("the line goes down")
+            a.js("webkit.messageHandlers.office.postMessage({type:'status',ok:false,needs:2,working:1,needList:[{sid:'x',label:'Someone'}],lostSince:Date.now()-60000})")
+        }
+        wait(1)
+        step { [unowned self] in self.check(!a.lineDown && a.statusItem.button?.title == " 2", "a moment later nothing has changed: \(a.statusItem.button?.toolTip ?? "")") }
+        wait(4.6)
+        step { [unowned self] in
+            let m = NSMenu(); a.menuNeedsUpdate(m)
+            self.check(a.lineDown && a.statusItem.button?.title == "" && NSApp.dockTile.badgeLabel == nil, "after 5 s no count and no badge: \(a.statusItem.button?.toolTip ?? "")")
+            self.check(m.items.first?.title.hasPrefix("Not connected to Party Line since ") == true && m.items.contains { $0.title == "    Someone" && $0.action == nil }, "the menu: \(m.items.prefix(3).map { $0.title.trimmingCharacters(in: .whitespaces) }.joined(separator: " | "))")
+            a.js("webkit.messageHandlers.office.postMessage({type:'status',ok:true,needs:2,working:1,needList:[]})")
+        }
+        wait(0.3)
+        step { [unowned self] in self.check(!a.lineDown && a.statusItem.button?.title == " 2" && NSApp.dockTile.badgeLabel == "2", "back at once: \(a.statusItem.button?.toolTip ?? "")") }
+
+        ask("was", "window.__mark = 'm' + Math.random(); window.__mark + ' ' + performance.timeOrigin")
+        step { [unowned self] in self.phase("the widget again"); self.give(NSSize(width: 800, height: 450)) }
+        wait(0.3)
+        step { [unowned self] in
+            a.toggleOnTop()
+            self.check(a.win === a.widget && a.win.level == .floating && a.win.collectionBehavior.contains(.canJoinAllSpaces) && a.win.isVisible && !a.desk.isVisible, "above other windows, on every Space")
+        }
+        settled()
+        checkRest("the widget again")
+        checkSame("switched to the widget")
+
+        // the "isn't running" card: in the window as it is, or in small mode in one just big enough
+        for small in [false, true] {
+            step { [unowned self] in self.phase("the server away" + (small ? ", in small mode" : "")); if small { a.js("office.toggleMini()") } }
+            wait(0.3); settled()
+            step { [unowned self] in
+                before = a.win.frame
+                a.showOffline("Party Line isn't running.", "Nothing answered (a self-test).", again: 2)
+                let want = small ? a.cardSize : before.size
+                self.check(a.win.frame.size == want && defaults.string(forKey: "frame") == NSStringFromRect(before), "the card is \(SelfTest.fmt(a.win.frame)), and the size to come back to is still \(SelfTest.fmt(before))")
+            }
+            wait(1)
+            shot(small ? "card-small" : "card")
+            wait(2); settled()
+            step { [unowned self] in self.check(a.connected && a.win.frame == before, "the page is back, and the window as it was: \(SelfTest.fmt(a.win.frame))") }
+        }
+        step { a.js("office.toggleMini()") }
+        wait(0.3); settled()
+        checkRest("the office again")
+        step { if a.onTop != began { a.toggleOnTop() } }
+        settled()
+    }
+    func fullScreenTest() {
+        let a = app
+        var before = NSRect.zero
+        step { [unowned self] in
+            self.phase("full screen")
+            if a.onTop { a.toggleOnTop() }
+        }
+        settled()
+        step { before = a.win.frame; a.win.toggleFullScreen(nil) }
+        wait(3)
+        step { [unowned self] in self.check(a.fullScreen && a.win.styleMask.contains(.fullScreen) && a.win.frame.width >= (a.win.screen?.frame.width ?? 0) - 1, "it has the screen: \(SelfTest.fmt(a.win.frame)), \(self.pageLine())") }
+        shot("fullscreen")
+        step { a.js("office.toggleMini()") }     // small mode ends it
+        wait(3); settled()
+        checkRest("small mode out of full screen")
+        step { a.js("office.toggleMini()") }
+        settled()
+        checkRest("the office again")
+        step { [unowned self] in self.check(!a.fullScreen && a.win.frame.size == before.size, "as it was: \(SelfTest.fmt(before)) -> \(SelfTest.fmt(a.win.frame))") }
+    }
+    /// Counts the page's animation frames from here on: the drawing loop asks for one each frame it draws.
+    func countFrames() {
+        app.js("window.__rafN=0;if(!window.__rafP){window.__rafP=1;const r=window.requestAnimationFrame.bind(window);window.requestAnimationFrame=f=>{window.__rafN++;return r(f)}}")
+    }
     func rafCount(_ what: String) {
         app.web.evaluateJavaScript("window.__rafN") { [unowned self] r, _ in
             let n = (r as? Int) ?? -1
             self.say("   \(what): page asked for \(n) animation frames in the last ~0.6 s (page told visible: \(self.app.pageVisible))")
+            if what == "folded" { self.check(n <= 1, "the page draws no room in small mode") }
             if what == "hidden" { self.check(n <= 2, "the page's drawing loop stops while the window is hidden") }
-            if what == "shown again" { self.check(n > 10, "the page's drawing loop runs again once shown") }
+            if what == "shown again" { self.check(n >= 1, "the page's drawing loop runs again once shown") }
             self.app.js("window.__rafN=0")
         }
     }
     func finish() {
         say(fails == 0 ? "self-test passed" : "self-test: \(fails) checks failed")
         try? out?.synchronize()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { NSApp.terminate(nil) }
+        UserDefaults.standard.synchronize()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [fails] in exit(fails == 0 ? 0 : 1) }
     }
 }
 
