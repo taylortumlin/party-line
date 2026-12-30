@@ -399,6 +399,8 @@ class SearchDigestTest(unittest.TestCase):
     Z = "56565656-0000-0000-0000-000000000013"
 
     def test_search_and_digest(self):
+        server.add_taylor_event({"id": "5ea2c4d160", "ts": int(time.time() * 1000), "text": "status?",
+                                 "targets": [{"pid": 1, "sid": self.Z, "name": "docs-search", "status": "sent", "error": None}]})
         server.ROOM.names[self.Z] = {"custom": "docs-search"}
         server.agent_op({"op": "checkin", "session": self.Z, "text": "ticket #42 in the docs site, preview only"})
         server.agent_op({"op": "checkin", "session": self.Z, "text": "done: ticket #42 fixed on preview"})
@@ -728,7 +730,7 @@ class ConfigTest(unittest.TestCase):
 
     def test_shape(self):
         c = server.config()
-        self.assertEqual(set(c), {"owner", "guard", "tailnet", "version"})
+        self.assertEqual(set(c), {"owner", "guard", "tailnet", "version", "jobs", "frame"})
         self.assertEqual(c["owner"], "Robin")
         self.assertIs(c["guard"], False)       # no PARTY_LINE_GUARD_URL: the guard is off
         self.assertIs(c["tailnet"], False)
@@ -774,7 +776,7 @@ class TailnetTest(unittest.TestCase):
         self.srv = server.ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
         threading.Thread(target=self.srv.serve_forever, daemon=True).start()
         self.said = []
-        for p in (mock.patch.object(server, "TS_HOST", self.HOST), mock.patch.object(server, "TS_USERS", {self.LOGIN}),
+        for p in (mock.patch.object(server, "READY", mock.Mock(is_set=lambda: True)), mock.patch.object(server, "TS_HOST", self.HOST), mock.patch.object(server, "TS_USERS", {self.LOGIN}),
                   mock.patch.object(server, "TS_DEVICES", server.addresses("%s, %s" % (self.PHONE, "FD7A:115C:A1E0:0:0:0:0:2"))),
                   mock.patch.object(server, "VISITS", {}), mock.patch.object(server, "log", lambda *a: self.said.append(" ".join(map(str, a))))):
             p.start()
@@ -812,7 +814,7 @@ class TailnetTest(unittest.TestCase):
             self.assertEqual(code, 403, path)
             self.assertNotIn(server.TOKEN.encode(), body)
         body = json.dumps({"to": "all", "text": "do this"}).encode()
-        for path in ("/api/send", "/api/agent"):
+        for path in ("/api/send", "/api/agent", "/api/game"):
             self.assertEqual(self.ask(path, "POST", src=self.SERVER, body=body, X_Party_Token=server.TOKEN,
                                       Origin="https://" + self.HOST, Content_Type="application/json")[0], 403, path)
 
@@ -888,20 +890,30 @@ class PollRunTest(unittest.TestCase):
         self.assertNotIn(server.BOOT, boots)
 
     def test_http(self):
+        with mock.patch.object(server, "READY", threading.Event()):
+            self.http_run()
+
+    def http_run(self):
         srv = server.ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
         threading.Thread(target=srv.serve_forever, daemon=True).start()
         try:
-            c = HTTPConnection("127.0.0.1", srv.server_address[1], timeout=5)
-            c.request("GET", "/api/poll?since=0", headers={"Host": "127.0.0.1:%d" % server.PORT})
-            r = c.getresponse()
-            body = json.loads(r.read())
-            c.close()
-            self.assertEqual(r.status, 200)
+            def ask():
+                c = HTTPConnection("127.0.0.1", srv.server_address[1], timeout=5)
+                c.request("GET", "/api/poll?since=0", headers={"Host": "127.0.0.1:%d" % server.PORT})
+                r = c.getresponse()
+                got = json.loads(r.read())
+                c.close()
+                return r.status, got
+            self.assertEqual(ask()[0], 503)   # still reading the last days: the pages try again
+            server.READY.set()
+            status, body = ask()
+            self.assertEqual(status, 200)
             self.assertEqual(body["boot"], server.BOOT)
             self.assertEqual(body["version"], server.config()["version"])
         finally:
             srv.shutdown()
             srv.server_close()
+
 
 class WrapperHistoryTest(unittest.TestCase):
     """Transcripts keep the wrapper text: older ones say "Message from Taylor" (the first owner),

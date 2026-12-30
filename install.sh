@@ -61,7 +61,7 @@ esac
 # Compile check without writing __pycache__ into this folder.
 "$PY" -c 'import sys
 for f in sys.argv[1:]:
-    compile(open(f, "rb").read(), f, "exec")' "$SRC/server.py" "$SRC/bin/party-line"
+    compile(open(f, "rb").read(), f, "exec")' "$SRC/server.py" "$SRC/game.py" "$SRC/bin/party-line"
 
 # ---- settings: the environment wins, then the installed server plist (kept across upgrades), then a default
 OLD_ENV="$("$PY" -c 'import json, plistlib, sys
@@ -176,7 +176,7 @@ done
 rm -rf "$APP.new"
 mkdir -p "$APP.new" "$DATA" "$HOME/Library/LaunchAgents" "$(dirname "$BIN")"
 chmod 700 "$DATA"
-cp "$SRC/server.py" "$APP.new/"
+cp "$SRC/server.py" "$SRC/game.py" "$APP.new/"
 cp -R "$SRC/static" "$APP.new/"
 if [[ -n "$NOTIFY_COPY" ]]; then cp -p "$NOTIFY_COPY" "$APP.new/$(basename "$NOTIFY")"; fi
 VERSION=""
@@ -259,9 +259,8 @@ for attempt in 1 2 3 4 5; do
   sleep 1
 done
 UP=""
-# The server reads the old transcripts before it answers: some 15 seconds with a thousand of them.
-for _ in {1..60}; do
-  if curl -fsS -o /dev/null 2>/dev/null "http://127.0.0.1:$PORT/api/poll?since=999999999"; then
+for _ in {1..30}; do
+  if curl -fsS -o /dev/null 2>/dev/null "http://127.0.0.1:$PORT/api/config"; then
     UP=1
     break
   fi

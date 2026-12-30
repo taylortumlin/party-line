@@ -1,6 +1,6 @@
 /* Party Line office. The same Win95 kit as app.css; the office itself is a canvas drawn at
    180x112 and scaled by whole pixels (--s), with crisp HTML bubbles laid over it. */
-:root{--face:#c0c0c0;--hi:#fff;--lo:#808080;--dk:#000;--navy:#000080;--tipbg:#ffffe1;--alarm:#c4180c;--s:2}
+:root{--face:#c0c0c0;--hi:#fff;--lo:#808080;--dk:#000;--navy:#000080;--tipbg:#ffffe1;--alarm:#c4180c;--s:2;--ah:112}
 *{box-sizing:border-box}
 [hidden]{display:none!important}
 html,body{margin:0}
@@ -20,7 +20,7 @@ html{--mini-w:250px}
 html.native body:not(.rolled) .win{width:100vw;height:100vh}
 html.native body:not(.rolled) .win>*{flex-shrink:0}
 html.native body:not(.rolled) .log{flex:1 1 0;width:auto;height:auto;min-height:0}
-html.native body:not(.rolled) .well{height:calc(112px * var(--sf) + 4px)}
+html.native body:not(.rolled) .well{height:calc(var(--ah) * 1px * var(--sf) + 4px)}
 html.native .well.in{background:#0b3d3a}
 html.native .stage{margin:var(--by,0px) 0 0 var(--bx,0px)}
 .win{left:var(--gx,0px)}
@@ -43,7 +43,7 @@ html:not(.native) #bHide{display:none}
 .tb:focus-visible{outline:1px dotted #000;outline-offset:-3px}
 .tbar .sp{flex:1}
 html.tiny .tb span{display:none}
-.stage{position:relative;width:calc(180px * var(--s));height:calc(112px * var(--s));overflow:hidden;background:#25706b}
+.stage{position:relative;width:calc(180px * var(--s));height:calc(var(--ah) * 1px * var(--s));overflow:hidden;background:#25706b}
 /* will-change gives the 180x112 canvas a compositing layer of its own: a frame then updates that small
    texture and the compositor scales it (nearest-neighbour, from image-rendering), instead of repainting
    the whole enlarged picture into the page each frame, which cost more the bigger the window */
@@ -87,7 +87,7 @@ html.tiny .hint span{display:none}
 
 .log{list-style:none;margin:0;padding:2px;width:calc(180px * var(--s) + 4px);height:68px;overflow-y:auto}
 /* in a browser tab (the phone), the running chat takes the rest of the screen */
-html:not(.native) .log{height:max(68px, calc(100dvh - 112px * var(--s) - 128px))}
+html:not(.native) .log{height:max(68px, calc(100dvh - var(--ah) * 1px * var(--s) - 128px))}
 .log li{margin:0}
 .log .empty{color:#6b6b6b;padding:2px 4px;line-height:16px}
 /* one line per message: time gutter, a little person in the sender's colours, then who and what */
@@ -327,7 +327,7 @@ body.peek .tag{display:flex}
   .dlg textarea,.dlg input:not([type=checkbox]),.dlg select{font-size:16px}
   .ctl button{width:24px;height:20px}
   .sbar span{padding:3px 4px}
-  html:not(.native) .log{height:max(68px, calc(100dvh - 112px * var(--s) - 156px))}   /* touch chrome is taller */
+  html:not(.native) .log{height:max(68px, calc(100dvh - var(--ah) * 1px * var(--s) - 156px))}   /* touch chrome is taller */
 }
 @media (prefers-reduced-motion: reduce){.bub.pop,.toast,.tick.flash{animation:none}}
 /* the rack dialog's Network Guard findings */

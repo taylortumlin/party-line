@@ -30,6 +30,9 @@ from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import game  # noqa: E402  (game.py lies next to this file, wherever that is)
+
 HOME = os.path.expanduser("~")
 CLAUDE_DIR = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(HOME, ".claude")
 PROJECTS = os.path.join(CLAUDE_DIR, "projects")
@@ -183,6 +186,14 @@ RELAY_DIR = os.path.join(DATA_DIR, "relay")          # its working folder: how P
 RELAY_FILE = os.path.join(DATA_DIR, "relay.json")    # every relay session id, for older transcripts
 RELAY_NAME = "Party Line"
 RELAY_MODEL = os.environ.get("PARTY_LINE_RELAY_MODEL", "haiku")
+# Optional: a command that prints the owner's open jobs as JSON (docs/play.md), and the one site
+# that may show the office inside a page of its own.
+JOBS_CMD = os.path.expanduser(os.environ.get("PARTY_LINE_JOBS", "").strip())
+FRAME_ORIGIN = os.environ.get("PARTY_LINE_FRAME", "").strip().rstrip("/")
+if not re.fullmatch(r"https://[a-z0-9.-]+(?::\d{1,5})?", FRAME_ORIGIN):
+    FRAME_ORIGIN = ""
+
+
 def find_claude():
     """The claude CLI that starts the relay: $PARTY_LINE_CLAUDE, else ~/.local/bin/claude (where the
     native installer puts it), else the first claude on PATH or in the usual Homebrew/npm folders."""
@@ -352,6 +363,7 @@ class Room:
 
 
 ROOM = Room()
+GAME = game.Game(os.path.join(DATA_DIR, "game.json"))
 
 
 _ACCEPT = {"mtime": None, "since": 0}
@@ -875,22 +887,12 @@ def read_lines(st):
 
 
 def scan():
+    """Read the registry, then what is new in the transcripts. The lock is let go between transcripts:
+    the first scan reads all of the last days, and the sessions' board and claims must not wait for it."""
     now = time.time()
-    every = read_registry()
-    with ROOM.lock:
-        relays = [s for s in every if is_relay_row(s)]
-        for s in relays:
-            note_relay(s["sid"])
-        # The newest relay process carries the outbox; any other is an extra that relay_tick stops.
-        ROOM.relay = max(relays, key=proc_start_ts) if relays else None
-        ROOM.relay_extras = [s for s in relays if s is not ROOM.relay]
-        live = [s for s in every if not is_relay_row(s)]
-        ROOM.live = live
-        for s in every:
-            ROOM.pid_names[s["pid"]] = s["name"]
-            ROOM.pid_sid[s["pid"]] = s["sid"]
-        live_sids = {s["sid"] for s in every}
-        for path in glob.glob(os.path.join(PROJECTS, "*", "*.jsonl")):
+    live_sids = scan_registry()
+    for path in glob.glob(os.path.join(PROJECTS, "*", "*.jsonl")):
+        with ROOM.lock:
             st = ROOM.files.get(path)
             if st is None:
                 try:
@@ -906,9 +908,28 @@ def scan():
             read_new(st)
             if st.sid in live_sids:
                 ROOM.paths[st.sid] = path
+    with ROOM.lock:
         ROOM.last_scan_ms = int(now * 1000)
         ROOM.scanned = True
         prune_claims()
+
+
+def scan_registry():
+    """Who is live, from Claude Code's session files. Returns every live session id."""
+    every = read_registry()
+    with ROOM.lock:
+        relays = [s for s in every if is_relay_row(s)]
+        for s in relays:
+            note_relay(s["sid"])
+        # The newest relay process carries the outbox; any other is an extra that relay_tick stops.
+        ROOM.relay = max(relays, key=proc_start_ts) if relays else None
+        ROOM.relay_extras = [s for s in relays if s is not ROOM.relay]
+        live = [s for s in every if not is_relay_row(s)]
+        ROOM.live = live
+        for s in every:
+            ROOM.pid_names[s["pid"]] = s["name"]
+            ROOM.pid_sid[s["pid"]] = s["sid"]
+        return {s["sid"] for s in every}
 
 
 # --------------------------------------------------------------------------- sending
@@ -923,6 +944,7 @@ def load_sent_log():
                 rec = json.loads(ln)
             except ValueError:
                 continue
+            GAME.note_sent(rec)
             if rec.get("ts", 0) < cutoff:
                 continue
             add_taylor_event(rec)
@@ -1064,6 +1086,7 @@ def send_message(pids, text):
     os.makedirs(DATA_DIR, mode=0o700, exist_ok=True)
     with open_private(SENT_LOG, "a") as fh:
         fh.write(json.dumps(rec) + "\n")
+    GAME.note_sent(rec)
     with ROOM.lock:
         add_taylor_event(rec)
     return {"ok": any(o["status"] == "sent" for o in out), "id": mid, "targets": out}
@@ -1265,6 +1288,7 @@ def load_posts():
                 rec = json.loads(ln)
             except ValueError:
                 continue
+            GAME.note_post(rec)
             if rec.get("ts", 0) >= cutoff and rec.get("type") in POST_TYPES:
                 add_post(rec)
 
@@ -1273,6 +1297,7 @@ def persist_post(rec):
     os.makedirs(DATA_DIR, mode=0o700, exist_ok=True)
     with open_private(POSTS_LOG, "a") as fh:
         fh.write(json.dumps(rec) + "\n")
+    GAME.note_post(rec)
 
 
 def live_session(sid):
@@ -1556,6 +1581,7 @@ def tail_state(path):
         lines = lines[1:]
     pending = {}       # tool_use id -> {"tool", "input"}, in order
     held = None
+    said = ""          # the last thing it said, if nothing came after
     for ln in lines:
         if not ln.strip() or ln.startswith(b'{"type":"api-request') or ln.startswith(b'{"type":"data-flow'):
             continue
@@ -1570,7 +1596,11 @@ def tail_state(path):
             for c in (d.get("message") or {}).get("content") or []:
                 if isinstance(c, dict) and c.get("type") == "tool_use":
                     pending[c.get("id")] = {"tool": c.get("name") or "?", "input": c.get("input")}
+                    said = ""
+                elif isinstance(c, dict) and c.get("type") == "text":
+                    said = c.get("text") or said
         elif t == "user":
+            said = ""
             content = (d.get("message") or {}).get("content")
             if isinstance(content, list):
                 for c in content:
@@ -1591,8 +1621,39 @@ def tail_state(path):
             res["more"] = len(pending) - 1
     elif held:
         res = held
-    _TAIL[path] = (size, res)
+    _TAIL[path] = (size, res, None if pending or held else closing_question(said))
     return res
+
+
+def closing_question(said):
+    """The end of what a session said, if its last paragraph asks something."""
+    parts = [p.strip() for p in re.split(r"\n\s*\n", said or "") if p.strip()]
+    if not parts or not re.search(r"\?(?=[\s\"')\]*_`]|$)", parts[-1]):
+        return None
+    return {"ask": parts[-1][:1200], "before": "\n\n".join(parts[:-1])[-2400:]}
+
+
+ASK_FOR_S = 24 * 3600
+
+
+def asks():
+    """Idle sessions whose last words were a question. Unlike a prompt, a message answers these.
+    Longest wait first; call with ROOM.lock held."""
+    now = int(time.time() * 1000)
+    out = []
+    for s in ROOM.live:
+        since = s.get("updatedAt") or 0
+        path = ROOM.paths.get(s["sid"])
+        if s["status"] != "idle" or not path or not 4000 < now - since < ASK_FOR_S * 1000:
+            continue
+        tail_state(path)
+        q = (_TAIL.get(path) or (0, None, None))[2]
+        if q and not GAME.hushed(s["sid"], since):
+            out.append({"pid": s["pid"], "sid": s["sid"], "label": s["label"], "since": since, "text": q["ask"],
+                        "before": q["before"], "sendable": s["sendable"],
+                        "link": ("https://claude.ai/code/" + s["bridge"]) if s.get("bridge") else None})
+    out.sort(key=lambda x: x["since"])
+    return out
 
 
 # --------------------------------------------------------------------------- helpers
@@ -1698,6 +1759,46 @@ def guard_loop():
         time.sleep(60)
 
 
+JOBS = {"on": bool(JOBS_CMD), "ok": False, "at": None, "list": []}
+JOB_KEYS = (("id", 40), ("title", 200), ("app", 60), ("state", 20), ("url", 400), ("say", 1200), ("why", 600))
+
+
+def read_jobs(raw):
+    """What the jobs command printed, checked: a list of small dicts of strings. ValueError if it isn't one."""
+    got = json.loads(raw)
+    if not isinstance(got, list):
+        raise ValueError("not a list")
+    out = []
+    for j in got[:200]:
+        if not isinstance(j, dict) or not str(j.get("id") or "").strip() or not str(j.get("title") or "").strip():
+            continue
+        row = {k: str(j.get(k) or "")[:n] for k, n in JOB_KEYS}
+        if not re.match(r"https?://", row["url"]):
+            row["url"] = ""
+        if row["state"] not in ("yours", "open"):
+            row["state"] = "open"
+        out.append(row)
+    return out[:80]
+
+
+def jobs_once():
+    try:
+        r = subprocess.run([JOBS_CMD], capture_output=True, timeout=50, stdin=subprocess.DEVNULL, cwd=HOME)
+        if r.returncode:
+            raise ValueError("exit code %d" % r.returncode)
+        JOBS.update(ok=True, list=read_jobs(r.stdout[:1 << 20].decode("utf-8", "replace")), at=int(time.time() * 1000))
+    except (OSError, ValueError, subprocess.SubprocessError) as e:
+        if JOBS["ok"] or JOBS["at"] is None:
+            log("jobs: %s did not answer (%s)" % (os.path.basename(JOBS_CMD), type(e).__name__ if not isinstance(e, ValueError) else e))
+        JOBS.update(ok=False, at=int(time.time() * 1000))
+
+
+def jobs_loop():
+    while JOBS_CMD:
+        jobs_once()
+        time.sleep(300)
+
+
 def needs():
     """Sessions waiting on the owner, longest-waiting first. Call with ROOM.lock held."""
     now = int(time.time() * 1000)
@@ -1719,6 +1820,15 @@ def needs():
                     "sendable": s["sendable"]})
     out.sort(key=lambda x: x["since"])
     return out
+
+
+def game_state(full=False):
+    """The game, for the pages. Call with ROOM.lock held."""
+    waiting = len(needs()) + len(asks())
+    sids = [s["sid"] for s in ROOM.live]
+    if not full:
+        return GAME.summary(sids, waiting)
+    return dict(GAME.details(sids, waiting), jobs=dict(JOBS))
 
 
 # --------------------------------------------------------------------------- claims
@@ -2116,6 +2226,7 @@ def poll(since):
             sessions.append(row)
         relay = ROOM.relay
         return {"rev": ROOM.rev, "boot": BOOT, "version": VERSION, "events": evs, "sessions": sessions, "needs": needs(),
+                "asks": asks(), "game": game_state(),
                 "relay": {"on": RELAY_ON, "live": bool(relay), "status": relay["status"] if relay else None},
                 "guard": dict(GUARD, findings=list(GUARD["findings"])),
                 "stats": {"files": len(ROOM.files), "lastScan": ROOM.last_scan_ms,
@@ -2124,15 +2235,19 @@ def poll(since):
 
 def config():
     """What the pages need to know about this install (GET /api/config, same access as /api/poll)."""
-    return {"owner": OWNER, "guard": bool(GUARD_URL), "tailnet": bool(TS_HOST), "version": VERSION}
+    return {"owner": OWNER, "guard": bool(GUARD_URL), "tailnet": bool(TS_HOST), "version": VERSION,
+            "jobs": bool(JOBS_CMD), "frame": FRAME_ORIGIN or None}
 
 
 # --------------------------------------------------------------------------- HTTP
 
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "
-       "img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+       "img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors %s" % (FRAME_ORIGIN or "'none'"))
 TYPES = {".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
          ".html": "text/html; charset=utf-8", ".svg": "image/svg+xml"}
+
+
+READY = threading.Event()    # set once the last days' transcripts are read; the pages wait for it, sessions don't
 
 
 def visited(address, ok):
@@ -2205,6 +2320,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         u = urlparse(self.path)
         if u.path == "/api/poll":
+            if not READY.is_set():
+                return self._json(503, {"error": "reading the last days, a moment"})
             try:
                 since = int(parse_qs(u.query).get("since", ["0"])[0])
             except ValueError:
@@ -2212,6 +2329,9 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, poll(since))
         if u.path == "/api/config":
             return self._json(200, config())
+        if u.path == "/api/game":
+            with ROOM.lock:
+                return self._json(200, game_state(full=True))
         if u.path == "/api/search":
             qs = parse_qs(u.query)
             try:
@@ -2275,11 +2395,15 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(403, {"error": "cross-origin request refused"})
         if not secrets.compare_digest(self.headers.get("X-Party-Token") or "", TOKEN):
             return self._json(403, {"error": "missing or stale page token: reload the page"})
-        if path != "/api/send":
+        if path not in ("/api/send", "/api/game"):
             return self._json(404, {"error": "not found"})
         body = self._body()
         if body is None:
             return self._json(400, {"error": "bad json"})
+        if path == "/api/game":
+            with ROOM.lock:
+                ok, said = GAME.play(str(body.get("op") or ""), str(body.get("arg") or "")[:80], len(needs()) + len(asks()))
+                return self._json(200, {"ok": ok, "said": said, "game": game_state(full=True)})
         text = body.get("text")
         pids = body.get("targets")
         if not isinstance(text, str) or not text.strip():
@@ -2294,13 +2418,17 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def scanner():
+    t0 = time.time()
     while True:
         try:
             scan()
             ROOM.scan_err = None
+            if not READY.is_set():
+                log("first scan: %d transcripts, %d events in %.1fs" % (len(ROOM.files), len(ROOM.events), time.time() - t0))
         except Exception as e:  # keep serving; show the error in the status bar
             ROOM.scan_err = "%s: %s" % (type(e).__name__, e)
             log("scan failed:", ROOM.scan_err)
+        READY.set()
         try:
             relay_tick()
         except Exception as e:
@@ -2320,10 +2448,9 @@ def main():
         load_sent_log()
         load_posts()
         load_claims()
-    t0 = time.time()
-    scan()
-    log("first scan: %d transcripts, %d events in %.1fs" % (len(ROOM.files), len(ROOM.events), time.time() - t0))
+    scan_registry()
     threading.Thread(target=scanner, daemon=True).start()
+    threading.Thread(target=jobs_loop, daemon=True).start()
     threading.Thread(target=digest_loop, daemon=True).start()
     threading.Thread(target=guard_loop, daemon=True).start()
     srv = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)

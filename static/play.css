@@ -1,0 +1,67 @@
+/* The game's dialogs (play.js), in the same Windows 95 clothes as the rest. */
+.tb.play span{font-weight:bold}
+.tb .n{background:var(--alarm);color:#fff;font-size:9px;line-height:12px;padding:0 4px;border-radius:6px;font-weight:bold}
+.tb .n.calm{background:var(--navy)}
+.bub.asks{background:#fff3c4;border-color:#8a5a00;color:#5a3a00;font-weight:bold;z-index:2}
+.bub.asks::after{border-color:#8a5a00}
+.dlg .b.go{font-weight:bold}
+.dlg a.b{color:#000;text-decoration:none;display:inline-block}
+.dlg .grow{flex:1}
+.dlg .big{font-size:14px;font-weight:bold;padding:14px 0 4px;text-align:center}
+.dlg .big+.m{text-align:center}
+.gtop{display:flex;align-items:center;gap:8px}
+.gbar{flex:1;min-width:20px;height:12px;background:#fff;padding:2px}
+.gbar i{display:block;height:100%;background:repeating-linear-gradient(90deg,var(--navy) 0 6px,transparent 6px 8px)}
+.coins{white-space:nowrap}
+.lamps{display:grid;grid-template-columns:repeat(3,1fr);gap:5px}
+.lampb{position:relative;display:flex;flex-direction:column;align-items:center;gap:2px;font:inherit;color:#000;background:var(--face);border:0;padding:10px 4px 7px;min-width:0;cursor:default}
+.lampb .ic{font-size:22px;line-height:26px}
+.lampb .m{text-align:center}
+.lampb .bulb{position:absolute;top:6px;right:6px;width:9px;height:9px;border-radius:50%;background:#e2a21a;box-shadow:inset 1px 1px #fff8,0 0 0 1px #0006}
+.lampb.on .bulb{background:#2fbf4f}
+.lampb:active,.ware:active:not(:disabled){box-shadow:inset 1px 1px var(--dk),inset -1px -1px var(--hi)}
+.lampb:focus-visible,.ware:focus-visible{outline:1px dotted #000;outline-offset:-4px}
+.gstar{padding:1px 2px}
+.gmore{display:flex;align-items:center;gap:4px;flex-wrap:wrap}
+.gmore .m{padding:0 2px}
+.caller{display:flex;align-items:center;gap:5px;min-width:0}
+.caller .who{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.caller .m{white-space:nowrap}
+.paper{background:#fff;padding:5px 7px;max-height:min(190px,32vh);overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.35}
+.paper .q0{font-weight:bold;margin-top:4px}
+/* the switchboard */
+.sb{position:relative;height:104px;background:#3b2a1c;overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none}
+.sbw{display:flex;flex-direction:column;gap:5px}
+.sb svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.sb .cord{fill:none;stroke:#b3261e;stroke-width:5;stroke-linecap:round}
+.sb .shine{fill:none;stroke:#ff8a7a;stroke-width:1.5;stroke-linecap:round}
+.jacks{position:absolute;left:8px;right:8px;top:8px;display:grid;grid-template-columns:repeat(4,1fr);gap:4px}
+.jack{display:flex;flex-direction:column;align-items:center;gap:3px;font:inherit;font-weight:bold;color:#f7e6c4;background:none;border:0;padding:2px 0 3px;min-width:0;cursor:default}
+.jack .hole{width:22px;height:22px;border-radius:50%;background:radial-gradient(circle,#000 0 34%,#8a7440 36% 60%,#d9b75c 62% 100%)}
+.jack[aria-pressed=true] span{color:#fff;text-shadow:0 0 6px #7cf0a8}
+.jack[aria-pressed=true] .hole{box-shadow:0 0 0 2px #4dff7a}
+.jack:focus-visible{outline:1px dotted #fff}
+.plug{position:absolute;width:26px;height:26px;margin:-13px 0 0 -13px;border:0;border-radius:50%;padding:0;background:radial-gradient(circle,#fff 0 18%,#d9b75c 20% 44%,#7d1a14 46% 100%);box-shadow:0 1px 3px #000a;cursor:grab;touch-action:none}
+.sb.drag .plug{cursor:grabbing}
+.plug::before{content:"";position:absolute;inset:-9px}
+/* the finished pile */
+.deck{position:relative;margin:2px 6px 8px 2px}
+.fcard,.under{background:#fffdf2;border:1px solid #6b6b6b;box-shadow:1px 1px 0 #0003}
+.fcard{position:relative;padding:8px 9px 12px;min-height:92px;max-height:46vh;overflow:auto}
+.fcard .txt{margin-top:6px;line-height:1.45;font-size:12px;overflow-wrap:anywhere}
+.under{position:absolute;inset:0}.under.u1{transform:translate(3px,3px)}.under.u2{transform:translate(6px,6px)}
+.fcard::after{content:"SEEN";position:absolute;right:14px;bottom:10px;padding:1px 7px;border:3px solid #b3261e;color:#b3261e;font-weight:bold;font-size:17px;letter-spacing:2px;transform:rotate(-9deg) scale(1.8);opacity:0}
+.fcard.stamped::after{opacity:.85;transform:rotate(-9deg);transition:transform .12s ease-in,opacity .08s}
+.jobs{max-height:min(150px,26vh)}
+/* the shop */
+.shop{display:grid;grid-template-columns:repeat(auto-fill,minmax(104px,1fr));gap:4px;max-height:52vh;overflow:auto;padding:1px}
+.ware{display:flex;flex-direction:column;align-items:center;gap:2px;font:inherit;color:#000;background:var(--face);border:0;padding:6px 4px;text-align:center;cursor:default}
+.ware canvas{width:78px;height:54px;image-rendering:pixelated;background:#cbc2a8}
+.ware .m{line-height:1.2;flex:1}
+.ware .price{font-weight:bold}
+.ware:disabled:not(.owned){opacity:.55}
+.ware.owned{background:#d5e6d3}
+.rank{color:#7a5a00!important}
+html.framed .title{display:none}
+@media (max-width:430px){.lampb{padding:14px 4px 10px}.dlg .b{min-height:32px}.jack .hole{width:28px;height:28px}.sb{height:124px}}
+@media (prefers-reduced-motion:reduce){.fcard.stamped::after{transition:none}}

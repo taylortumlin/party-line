@@ -18,9 +18,11 @@
   const now = () => Date.now();
 
   // ------------------------------------------------------------------ geometry (logical pixels)
-  const W = 180, H = 112, AISLE = 82;
+  // The room grows by a third row of desks when more than 8 sessions need one, so H is not a constant (setRoom).
+  const W = 180, H2 = 112, H3 = 141, AISLE = 82;
+  let H = H2;
   const DESK_X = [46, 74, 102, 130], DESK_W = 22;
-  const ROWS = [{ top: 61, bottom: 71, seat: 66 }, { top: 90, bottom: 100, seat: 95 }];
+  const ROWS = [{ top: 61, bottom: 71, seat: 66 }, { top: 90, bottom: 100, seat: 95 }, { top: 119, bottom: 129, seat: 124 }];
   const SLOTS = [];
   for (let r = 0; r < 2; r++) for (const x of DESK_X) SLOTS.push({ x, r });
   const DOOR = { x: 3, w: 14, top: 27, bottom: 58 };
@@ -124,7 +126,7 @@
   // waiting on you: the session's own status, or its place in the queue (the two can be a poll apart)
   const isWaiting = w => !!w && (w.status === 'waiting' || S.needs.some(n => n.sid === w.sid));
   const S = {
-    rev: 0, loaded: false, sessions: [], needs: [], relay: null, events: new Map(), seen: new Set(),
+    rev: 0, loaded: false, sessions: [], needs: [], asks: [], relay: null, events: new Map(), seen: new Set(),
     spoken: new Set(), ok: false, failSince: 0, okAt: 0, lost: false,
     boot: '', version: '', newVersion: '', resync: null,   // the server's run and version (see tick)
     doorUntil: 0, opUntil: 0, rackFlash: 0, dlg: null, sending: false,
@@ -158,7 +160,7 @@
     }
     const others = [...workers.values()].filter(o => o.slot < 0 && !o.leaving);
     const [x, y] = OVERFLOW[Math.max(0, others.indexOf(w)) % OVERFLOW.length];
-    return { x, y };
+    return { x, y: y + H - H2 };
   }
   function makeWorker(s) {
     const h = fnv(s.sid);
@@ -244,6 +246,25 @@
   // pools of light cut out of it, rebuilt only when the lighting changes) and the live canvas on top.
   const cv = $('cv'), ctx = cv.getContext('2d');
   const mkCanvas = () => { const c = document.createElement('canvas'); c.width = W; c.height = H; return c; };
+  // More than 8 sessions that need a desk: a third row, and back to two once nobody sits in it.
+  function setRoom(rows) {
+    if (H === (rows > 2 ? H3 : H2)) return;
+    H = rows > 2 ? H3 : H2;
+    SLOTS.length = rows * DESK_X.length;
+    for (let i = 0; i < SLOTS.length; i++) SLOTS[i] = { x: DESK_X[i % DESK_X.length], r: Math.floor(i / DESK_X.length) };
+    for (const c of [cv, bg, shade]) c.height = H;
+    shadeAl = null; shadeSig = ''; bgKey = '';
+    document.documentElement.style.setProperty('--ah', H);
+    fitScale(); drawSoon();
+  }
+  function roomFor(list) {
+    const resting = list.filter(s => s.status === 'idle' && s.updatedAt && now() - s.updatedAt > LOUNGE_MIN * 60000).length;
+    const need = list.length - Math.min(COUCH_SEATS.length, resting);
+    if (need > 8) setRoom(3);
+    else if (need < 8 && ![...workers.values()].some(w => w.slot >= 8)) setRoom(2);
+  }
+  // What play.js (the game) plugs into the room: things to draw, to click, to say and to open.
+  const KIT = { wall: [], floor: [], glow: [], hits: [], tips: {}, dlg: {}, poll: [], keys: {}, dry: false };
   const bg = mkCanvas(), bctx = bg.getContext('2d');
   const shade = mkCanvas(), sctx = shade.getContext('2d', { willReadFrequently: true });
   let g = ctx;
@@ -782,10 +803,12 @@
     px(x, front - 6, 3, 9, C.couch); px(x, front - 6, 3, 1, C.couchHi); px(x + w - 3, front - 6, 3, 9, C.couch); px(x + w - 3, front - 6, 3, 1, C.couchHi);
     px(x + 1, front + 3, 2, 1, '#222'); px(x + w - 3, front + 3, 2, 1, '#222');
   }
+  const DRY_PAL = Object.assign({}, ITEM_PAL, { h: '#a08a4a', g: '#8a7a3c', G: '#7a6a34' });
   function drawPlant(p, t) {
     const sway = MOTION ? Math.round(Math.sin(t * 0.9 + p.x)) : 0;
     const x = p.x - 3, y = p.y - 10;
     px(x + 2, y + 6, 3, 1, C.base);  // pot rim shadow
+    if (KIT.dry) { art(ITEMS.plant, x, y, DRY_PAL); return; }   // thirsty: brown, and too tired to sway
     art(ITEMS.plant, x, y, ITEM_PAL);
     // sway the leaf tips
     px(x + 1, y, 1, 1, ITEM_PAL.h); px(x + 5, y, 1, 1, ITEM_PAL.h);
@@ -1095,8 +1118,10 @@
       const on = [...workers.values()].some(w => !w.leaving && w.slot >= 0 && SLOTS[w.slot].x >= lo && SLOTS[w.slot].x < hi) || (i === 0 && S.relay && S.relay.live);
       if (on) { px(tx, 4, 16, 1, C.tube); px(tx + 1, 5, 14, 1, '#ece6cc'); }
     }
+    for (const f of KIT.wall) f(t);
     drawDoor(t); drawBoard(); drawWhiteboard(); drawRack(t);
     const items = [];
+    for (const f of KIT.floor) f(t, items);
     SLOTS.forEach((s, i) => items.push([ROWS[s.r].bottom, () => drawDesk(i, t)]));
     items.push([100, () => drawOperatorDesk(t)], [98.5, () => drawCooler(t)], [99.5, () => drawCoffee(t)]);
     for (const p of PLANTS) items.push([p.y - 0.4, () => drawPlant(p, t)]);
@@ -1125,6 +1150,7 @@
       const s = SLOTS[w.slot], R = ROWS[s.r];
       if (blinkOn(t, 2.5)) ell(ctx, s.x + 6, R.top - 3, 9, 6, 'rgba(255,60,40,.10)');
     }
+    for (const f of KIT.glow) f(t);
   }
 
   // ------------------------------------------------------------------ overlay: hit areas, bubbles, tooltip
@@ -1195,6 +1221,7 @@
       keep.add(w.sid);
       setRect(hitFor(w.sid, hoverText(w), openWorker), workerRect(w));
     }
+    for (const h of KIT.hits) if (!h.on || h.on()) { keep.add(h.key); setRect(hitFor(h.key, h.label(), h.click), h.rect()); }
     for (const [k, el] of hits) if (!keep.has(k)) { el.remove(); hits.delete(k); if (tipKey === k) hideTip(); }
     // nameplates: under each desk with someone at it; at 2x a compact tab, below 2x just the status square
     const plated = new Set();
@@ -1227,6 +1254,7 @@
     for (const w of owners) {
       let b = w.bubble && w.bubble.until > n ? w.bubble : null;
       if (!b && isWaiting(w) && !w.leaving) b = { text: 'Needs you', kind: 'need', who: '', born: 0 };
+      if (!b && !w.leaving && S.asks.some(a => a.sid === w.sid)) b = { text: 'Asks you', kind: 'asks', who: '', born: 0 };
       if (!b) continue;
       live.add(w.sid);
       let el = bubs.get(w.sid);
@@ -1296,6 +1324,7 @@
   const folder = p => (p || '').split('/').filter(Boolean).pop() || '';
   function tipContent(key) {
     const box = document.createDocumentFragment();
+    if (KIT.tips[key]) { KIT.tips[key](box); return box; }
     if (key === 'op') {
       box.appendChild(el('b', '', 'The operator'));
       box.appendChild(el('div', 'm', S.relay && S.relay.live ? 'Carries your messages, so sessions can answer you by name. Click to message a session.'
@@ -1324,6 +1353,7 @@
       box.appendChild(el('div', 'm', [statusWord(w), folder(w.cwd), w.kind === 'bg' ? 'background' : ''].filter(Boolean).join(', ')));
       if (w.checkin && w.checkin.text) box.appendChild(el('div', 'ck', clip(w.checkin.text, 140)));
       for (const c of w.claims || []) box.appendChild(el('div', 'm', 'Holding ' + c.system));
+      if (KIT.tips.worker) KIT.tips.worker(box, w);
     }
     return box;
   }
@@ -1421,6 +1451,7 @@
   }
   function syncSessions(list) {
     assignColors(list);
+    roomFor(list);
     const live = new Set();
     for (const s of list) {
       live.add(s.sid);
@@ -1905,7 +1936,7 @@
     if (d && d.kind === 'compose') set = QUICK_ALL;
     else if (d && d.kind === 'worker' && workers.has(d.sid)) {
       const last = histFor(d.sid).filter(e => e.from && e.from.sid === d.sid && category(e) === 'tome').pop();
-      set = S.needs.some(x => x.sid === d.sid) || (last && /\?\s*$/.test((last.text || '').trim())) ? QUICK_ASK : QUICK_FYI;
+      set = S.needs.some(x => x.sid === d.sid) || S.asks.some(x => x.sid === d.sid) || (last && /\?\s*$/.test((last.text || '').trim())) ? QUICK_ASK : QUICK_FYI;
     }
     box.hidden = !set.length;
     const sig = set.join('|');
@@ -1966,6 +1997,11 @@
     if (!first && (d.kind === 'find' || (d.kind === 'digest' && !d.dirty))) return;
     d.dirty = false;
     const form = $('dForm'), links = $('dLinks');
+    if (KIT.dlg[d.kind]) {   // the game's dialogs look after their own insides: a poll must not take the plug out of your hand
+      if (first) { form.hidden = dHist.hidden = $('dlgSw').hidden = true; dlg.classList.remove('tall'); dInfo.textContent = ''; links.textContent = ''; }
+      KIT.dlg[d.kind](d, dInfo, links, first);
+      return;
+    }
     dInfo.textContent = ''; links.textContent = '';
     form.hidden = !(d.kind === 'worker' || d.kind === 'compose');
     dlg.classList.toggle('tall', d.kind === 'find' || d.kind === 'digest');
@@ -1992,6 +2028,13 @@
         a.appendChild(document.createTextNode(needText(need)));
         dInfo.appendChild(a);
       }
+      const asked = !need && S.asks.find(x => x.sid === w.sid);
+      if (asked) {
+        const a = el('div', 'ask'); a.appendChild(el('b', '', 'Asked you ' + ago(asked.since) + '. '));
+        a.appendChild(document.createTextNode(asked.text));
+        dInfo.appendChild(a);
+      }
+      if (KIT.tips.worker) KIT.tips.worker(dInfo, w);
       for (const c of w.claims || []) dInfo.appendChild(el('div', 'm', 'Holding ' + c.system + (c.why ? ': ' + c.why : '')));
       const hs = histFor(w.sid);
       dHist.textContent = '';
@@ -2261,7 +2304,7 @@
       return;
     }
     if (S.dlg || e.metaKey || e.ctrlKey || e.altKey || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
-    const a = { n: 'compose', e: 'everyone', f: 'find', '/': 'find', d: 'digest', s: 'sound' }[e.key.toLowerCase()];
+    const a = { n: 'compose', e: 'everyone', f: 'find', '/': 'find', d: 'digest', s: 'sound' }[e.key.toLowerCase()] || KIT.keys[e.key.toLowerCase()];
     if (a) { e.preventDefault(); ACT[a](); }
   });
 
@@ -2419,7 +2462,7 @@
     const miniH = Math.ceil(t.height + tickH + cssPx(appEl, 'paddingTop') + cssPx(appEl, 'paddingBottom'));
     const m = { type: 'size', mini, rolled, w: mini ? miniW : Math.ceil(r.width), h: mini ? miniH : Math.ceil(r.height),
       drag: Math.ceil(t.bottom - r.top), ctl: Math.ceil($('ctl').getBoundingClientRect().width + 4),
-      s: artS, sf: boxS, dpr: window.devicePixelRatio || 1, iw: innerWidth, ih: innerHeight };
+      artH: H, s: artS, sf: boxS, dpr: window.devicePixelRatio || 1, iw: innerWidth, ih: innerHeight };
     if (!rolled) {
       // the chrome: the window less the art's box and the chat. Measured from the parts, which overflow
       // the window while it rolls up or down, so not from the window's height.
@@ -2547,7 +2590,7 @@
       if (j.version && !S.version) S.version = j.version;
       const resync = S.resync; S.resync = null;
       S.ok = true; S.failSince = 0; S.okAt = now(); setLost(false);
-      S.needs = j.needs || []; S.relay = j.relay || null; S.guard = j.guard || null; S.sessions = j.sessions || [];
+      S.needs = j.needs || []; S.asks = j.asks || []; S.relay = j.relay || null; S.guard = j.guard || null; S.sessions = j.sessions || [];
       syncSessions(S.sessions);
       const fresh = [];
       for (const ev of j.events || []) {
@@ -2569,6 +2612,7 @@
       fresh.sort((a, b) => a.ts - b.ts).forEach(ev => { act(ev); toastFor(ev); });
       syncNeedToasts();
       catThink();
+      for (const f of KIT.poll) f(j, fresh);
       if (S.events.size > 800) [...S.events.values()].sort((a, b) => a.ts - b.ts).slice(0, S.events.size - 600).forEach(e => S.events.delete(e.id));
       S.rev = j.rev;
       if ((j.events || []).length || !S.loaded || resync) renderLog();
@@ -2656,6 +2700,14 @@
     clearTimeout(frameTimer); cancelAnimationFrame(raf); frameTimer = raf = 0;
     if (shown) raf = requestAnimationFrame(drawFrame);
   }
+
+  Object.assign(KIT, { S, CFG, W, SLOTS, ROWS, DESK_W, PLANTS, WHITEBOARD, AISLE, MOTION, TOKEN: () => TOKEN, workers, px, art, ell, el, link, ago, clip, avatar, whoSpan, fx, beep,
+    headTop, act: ACT, sendTo, refreshToken, openWorker, sendable, needText, statusWord, showDlg, closeDlg, drawSoon, blinkOn, height: () => H,
+    open(kind, more) { S.dlg = Object.assign({ kind }, more); showDlg(); },
+    title(text) { $('dlgT').textContent = text; },
+    draft(sid, text) { drafts['w:' + sid] = text; openWorker(sid); },
+    onto(c2, fn) { const keep = g; g = c2; try { fn(); } finally { g = keep; } } });
+  window.officeKit = KIT;
 
   fitScale();
   try { if (localStorage.getItem('plOffice.mini')) document.body.classList.add('mini', 'rolled'); } catch (e) { /* ignore */ }

@@ -17,6 +17,8 @@ canned reply, so you can see a message go out, get read, and get answered.
   --owner NAME  the room owner's name shown in the pages (default Alex)
   --shots DIR   take screenshots with headless Chrome (chatroom.png, chatroom-phone.png, office.png),
                 then stop. Needs Google Chrome (or Chromium); set PARTY_LINE_CHROME to its binary.
+  --crowd N     N more quiet sessions, to see the room grow (default 0)
+  --rich        everything in the shop is bought already
   --keep        leave the sandbox folder behind when the demo stops (its path is printed)
 
 Ctrl-C stops the demo: the server and the placeholder processes stop and the sandbox is removed.
@@ -41,6 +43,9 @@ import uuid
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
 SERVER = os.path.join(REPO, "server.py")
+sys.path.insert(0, REPO)
+import game  # noqa: E402  (what the shop sells)
+
 LIVE_PORT = 8796
 MARK_RE = re.compile(r"\[Party Line #([a-z0-9]{10})\]")
 CHROMES = (
@@ -78,6 +83,16 @@ CAST = [
          "multiSelect": False}]})},
 ]
 
+CROWD = ["Search ranking", "Billing export", "Image resizer", "Mobile login", "Log cleanup", "Price rounding"]
+
+# What the pretend jobs command prints (PARTY_LINE_JOBS).
+DEMO_JOBS = [
+    {"id": "WEB-12", "title": "Pick a photo for the front page", "app": "Website", "state": "yours", "url": "https://example.com/WEB-12"},
+    {"id": "API-31", "title": "Old API keys still work after they are switched off", "app": "Gateway", "state": "open",
+     "url": "https://example.com/API-31", "why": "A customer noticed it. Switched off should mean off."},
+    {"id": "SHOP-7", "title": "Prices with three decimals in the cart", "app": "Checkout", "state": "open"},
+]
+
 # Runs server.py as usual, plus a watcher that stops it if this script dies without cleaning up.
 WATCHED = (
     "import os, runpy, sys, threading, time\n"
@@ -90,6 +105,10 @@ WATCHED = (
     "sys.argv = sys.argv[1:]\n"
     "runpy.run_path(sys.argv[0], run_name='__main__')\n"
 )
+
+# A turn that ends with a question rings in the office, too.
+ASKS = {"Release notes": "The v2.4 notes are drafted: 14 items, grouped by what customers notice.\n\n"
+                         "One change removes the old export button. Should I list it at the top, so nobody is surprised?"}
 
 CANNED = ("Got it, thanks. (This is the Party Line demo: %s is a pretend session, so this answer is canned. "
           "In your own room, the session you message answers here in its own words.)")
@@ -176,7 +195,9 @@ class Demo:
     def build(self):
         t = now_ms()
         sock_ok = len(os.path.join(self.socks, "99999.sock")) < 100
-        for i, c in enumerate(CAST):
+        crowd = [{"name": n, "dir": n.lower().replace(" ", "-"), "status": "idle", "ago": 20 + i, "work": []}
+                 for i, n in enumerate(CROWD[:max(0, self.args.crowd)])]
+        for i, c in enumerate(CAST + crowd):
             proc = self.spawn_placeholder()
             started = t - (90 - i * 9) * 60000
             p = dict(c, pid=proc.pid, sid=str(uuid.uuid4()), cwd=os.path.join(self.home, "code", c["dir"]),
@@ -200,7 +221,7 @@ class Demo:
         for p in self.people:
             ms = p["started"] + 60000
             self.write_line(p, {"type": "custom-title", "customTitle": p["name"], "sessionId": p["sid"]})
-            self.write_line(p, self.user(p, ms, openers[p["name"]]))
+            self.write_line(p, self.user(p, ms, openers.get(p["name"], "Have a look at this and tell me what you find.")))
             tu = self.tool_use("Read", {"file_path": "README.md"})
             self.write_line(p, self.assistant(p, ms + 20000, [{"type": "text", "text": "Starting with a look around the project."}, tu], "tool_use"))
             self.write_line(p, self.tool_result(p, ms + 25000, tu["id"]))
@@ -243,7 +264,7 @@ class Demo:
                 self.write_line(p, self.assistant(p, ms, [self.tool_use(*p["ask"])], "tool_use"))
             else:
                 self.write_line(p, self.assistant(p, t - p["ago"] * 60000 - 5000, [
-                    {"type": "text", "text": "That's done. Waiting for the next thing."}]))
+                    {"type": "text", "text": ASKS.get(p["name"], "That's done. Waiting for the next thing.")}]))
 
         # The room: check-ins, a note, a help request and its answer, a claim.
         hid = uuid.uuid4().hex[:8]
@@ -258,6 +279,9 @@ class Demo:
             (pg, 15, {"type": "claim", "id": claim_id, "text": "dry-run of pg_upgrade on staging", "system": "staging-db",
                       "minutes": 90, "until": until}),
             (by["Flaky test hunt"], 12, {"type": "checkin", "text": "The flake is a race with the mocked clock in test_checkout_timeout. Trying a fixed clock."}),
+            (by["Docs site refresh"], 14, {"type": "checkin", "text": "done: all 31 broken links are fixed, and search finds the reference pages"}),
+            (by["API rate limiter"], 50, {"type": "checkin", "text": "done: limits per key work on staging, 200 requests a minute by default"}),
+            (by["API rate limiter"], 70, {"type": "checkin", "text": "done: the gateway reads its limits from one file now"}),
             (by["Release notes"], 8, {"type": "say", "text": "Drafting the v2.4 notes from merged PRs. Tell me if your change needs a callout."}),
         ]
         for who, ago, rec in posts:
@@ -268,6 +292,16 @@ class Demo:
             json.dump([{"id": claim_id, "name": "staging-db", "aliases": ["staging-db"], "keys": ["stagingdb"],
                         "sid": pg["sid"], "label": pg["name"], "why": "dry-run of pg_upgrade on staging",
                         "ts": t - 15 * 60000, "until": until}], fh)
+
+        # A few coins to try the shop with, and a job board.
+        with open(os.path.join(self.data, "game.json"), "w") as fh:
+            bought = game.PRICE if self.args.rich else ["rug"]
+            json.dump({"v": 1, "bonus": 6000 if self.args.rich else 1700, "bought": {k: t for k in bought},
+                       "watered": t if self.args.rich else t - 45 * 3600000}, fh)
+        self.jobs = os.path.join(self.root, "jobs")
+        with open(self.jobs, "w") as fh:
+            fh.write("#!/bin/sh\ncat <<'JOBS'\n%s\nJOBS\n" % json.dumps(DEMO_JOBS))
+        os.chmod(self.jobs, 0o700)
 
         # The session registry, one file per placeholder process, in Claude Code's shape.
         for p in self.people:
@@ -402,7 +436,7 @@ class Demo:
             "PARTY_LINE_RELAY": "0", "PARTY_LINE_CLAUDE": "/usr/bin/false",
             "PARTY_LINE_BIN": "/usr/bin/false", "PARTY_LINE_DIGEST_AT": "",
             "PARTY_LINE_GUARD_URL": "", "PARTY_LINE_GUARD_PAGE": "", "PARTY_LINE_NOTIFY": "",
-            "PARTY_LINE_TS_HOST": "", "PARTY_LINE_TS_USERS": "",
+            "PARTY_LINE_TS_HOST": "", "PARTY_LINE_TS_USERS": "", "PARTY_LINE_JOBS": self.jobs,
         })
         log = open(os.path.join(self.root, "server.log"), "w")
         self.server = subprocess.Popen([sys.executable, "-c", WATCHED, SERVER], cwd=REPO, env=env,
@@ -531,6 +565,8 @@ def main():
     ap = argparse.ArgumentParser(description="Run a Party Line demo with made-up sessions.")
     ap.add_argument("--port", type=int, default=8807, help="port for the demo server (default 8807)")
     ap.add_argument("--owner", default="Alex", help="the room owner's name (default Alex)")
+    ap.add_argument("--crowd", type=int, default=0, metavar="N", help="N more quiet sessions")
+    ap.add_argument("--rich", action="store_true", help="everything in the shop is bought already")
     ap.add_argument("--shots", metavar="DIR", help="take screenshots into DIR, then stop")
     ap.add_argument("--keep", action="store_true", help="keep the sandbox folder when the demo stops")
     args = ap.parse_args()

@@ -4,7 +4,7 @@ The office draws the room as a tiny pixel-art office. It is a web page, http://1
 
 ## Who's who
 
-Each live session is a worker at a desk, in its chatroom name colour (hover for name, folder and check-in; from 3× up each desk has a nameplate). The screen shows what it's doing: green text scrolling = busy, amber prompt = in a shell, dark = idle. After 45 idle minutes it nods off (z's). A session waiting on you stands up with its hand raised, its screen flashes red, and it says *Needs you*. The bulb over the door blinks while anyone needs you. Its desk is kept between visits.
+Each live session is a worker at a desk, in its chatroom name colour (hover for name, folder and check-in; from 3× up each desk has a nameplate). The screen shows what it's doing: green text scrolling = busy, amber prompt = in a shell, dark = idle. After 45 idle minutes it nods off (z's). A session waiting on you stands up with its hand raised, its screen flashes red, and it says *Needs you*. The bulb over the door blinks while anyone needs you. Its desk is kept between visits. A session whose last words were a question to you says *Asks you*. With more than eight sessions that need a desk, the room grows by a third row.
 
 ## What happens
 
@@ -37,6 +37,7 @@ Each animation is a real event:
 - **Toasts.** When a session messages you or starts waiting on you, a small Win95 window appears with *Reply* and *Open session*. At most two at a time; they dismiss themselves after 15 seconds (waiting ones stay until the session is answered, or you dismiss them), they never take focus, and Escape clears them. With two or more sessions waiting, a single toast opens a queue, longest wait first; the door, the status bar and the small-mode ticker open it too.
 - **Clicking.** Click a worker to see its status, check-in, claims and recent messages and to message it; its dialog has "Show only this session in the chat". Click the operator to message any session, the rack for claims, the corkboard for open help requests, and the door for who needs you. Sending works exactly as in the chatroom (through the relay).
 - **Dialogs.** A message you started stays with its session (or the Message box) if you close the dialog. Quick replies sit above the box (*Yes, go ahead*, *No, hold off* … when the session asked something); they fill the box, they don't send. Tab stays inside the dialog and focus goes back where it was.
+- **Play** (**P**): the office as a small game, with a switchboard for who waits on you. See [play.md](play.md).
 - **Toolbar** (keys work when no box is open):
   - *Message* (**N**): message one session or several. Tick the ones you want.
   - *Everyone* (**E**): every session that takes messages is ticked, and sessions that start while you type are added. Untick any you want to leave out.
