@@ -57,6 +57,10 @@
   const W = 20, D = 16, HIGH = 3.2;
   const DESKS = []; for (const z of [3.4, 6.5, 9.6]) for (const x of [5, 8.4, 11.8, 15.2]) DESKS.push({ x, z });
   const PLANTS = [[3, 0.8], [17, 0.8], [0.9, 14.9]], COUCH = [[18.9, 11.6], [18.9, 12.5], [18.9, 13.4]], DOOR = { x: 0.7, z: 12 };
+  // the meeting room, through the doorway in the east wall: x 20.2 to 27.2, z 6.5 to 13.5
+  const MR = { x0: 20.2, x1: 27.2, z0: 6.5, z1: 13.5, door0: 9.1, door1: 10.4, x: 23.7, z: 10 };
+  const CHAIRS = [[23.7 - 0.8, 8.75, 0], [23.7 + 0.8, 8.75, 0], [23.7 - 0.8, 11.25, Math.PI], [23.7 + 0.8, 11.25, Math.PI], [21.95, 10, Math.PI / 2], [25.45, 10, -Math.PI / 2]];
+  const inRoom = x => x > 20.1;
   const LINE = [10, 8.8, 11.2];   // in front of your desk: whoever wants you comes and waits here, three at most
   const solids = [];   // [x0, z0, x1, z1]: what you can't walk through
   const solid = (x, z, w, d) => solids.push([x, z, x + w, z + d]);
@@ -64,8 +68,17 @@
   function buildRoom() {
     const B = new Boxes(), wall = '#cbc2a8', oak = '#8f6b45', top = '#b48c5c';
     B.b(0, -0.1, 0, W, 0.1, D, '#25706b', 1); B.b(0, HIGH, 0, W, 0.1, D, '#d9d3c0');
-    B.b(-0.2, 0, -0.2, W + 0.4, HIGH, 0.2, wall, 2); B.b(-0.2, 0, D, W + 0.4, HIGH, 0.2, wall, 2); B.b(-0.2, 0, 0, 0.2, HIGH, D, wall, 2); B.b(W, 0, 0, 0.2, HIGH, D, wall, 2);
-    for (const [x, z, w, d] of [[0, 0, W, 0.05], [0, D - 0.05, W, 0.05], [0, 0, 0.05, D], [W - 0.05, 0, 0.05, D]]) { B.b(x, 0, z, w, 0.14, d, '#7d745f'); B.b(x, 0.95, z, w, 0.05, d, '#a89d7f'); }
+    B.b(-0.2, 0, -0.2, W + 0.4, HIGH, 0.2, wall, 2); B.b(-0.2, 0, D, W + 0.4, HIGH, 0.2, wall, 2); B.b(-0.2, 0, 0, 0.2, HIGH, D, wall, 2);
+    B.b(W, 0, 0, 0.2, HIGH, MR.door0, wall, 2); B.b(W, 0, MR.door1, 0.2, HIGH, D - MR.door1, wall, 2); B.b(W, 2.25, MR.door0, 0.2, HIGH - 2.25, MR.door1 - MR.door0, wall, 2);
+    for (const z of [MR.door0 - 0.08, MR.door1]) B.b(W - 0.04, 0, z, 0.28, 2.33, 0.08, oak, 3); B.b(W - 0.04, 2.25, MR.door0, 0.28, 0.08, MR.door1 - MR.door0, oak, 3); B.b(W - 0.05, 2.42, 9.35, 0.04, 0.26, 0.8, '#0b2b29');
+    { // the meeting room
+      const w = '#b7c3c0', L = MR.x1 - MR.x0, T = MR.z1 - MR.z0; B.b(MR.x0 - 0.2, -0.1, MR.z0, L + 0.2, 0.1, T, '#7a4038', 1); B.b(MR.x0, HIGH, MR.z0, L, 0.1, T, '#e4e2d8');
+      B.b(MR.x0, 0, MR.z0 - 0.2, L, HIGH, 0.2, w, 2); B.b(MR.x0, 0, MR.z1, L, HIGH, 0.2, w, 2); B.b(MR.x1, 0, MR.z0, 0.2, HIGH, T, w, 2);
+      B.b(22.4, 0.68, 9.25, 2.6, 0.08, 1.5, top, 3); B.b(22.7, 0.68, 9.05, 2, 0.08, 1.9, top, 3); B.b(23.4, 0, 9.7, 0.6, 0.68, 0.6, '#5e3820', 3); solid(22.4, 9.05, 2.6, 1.9);
+      for (const [x, z, yaw] of CHAIRS) { const bx = -Math.sin(yaw), bz = -Math.cos(yaw); B.b(x - 0.24, 0.3, z - 0.24, 0.48, 0.07, 0.48, '#33353c'); B.b(x - 0.04, 0, z - 0.04, 0.08, 0.3, 0.08, '#8c8c94'); B.b(x + bx * 0.3 - (Math.abs(bx) > 0.5 ? 0.03 : 0.24), 0.37, z + bz * 0.3 - (Math.abs(bz) > 0.5 ? 0.03 : 0.24), Math.abs(bx) > 0.5 ? 0.06 : 0.48, 0.55, Math.abs(bz) > 0.5 ? 0.06 : 0.48, '#33353c'); }
+      B.b(22.5, 1.05, MR.z0, 2.4, 1.4, 0.05, '#1c1d22'); for (const z of [8.6, 11.2]) B.b(23, HIGH - 0.05, z, 1.4, 0.05, 0.3, '#fffbe6', 0, 0.8);
+    }
+    for (const [x, z, w, d] of [[0, 0, W, 0.05], [0, D - 0.05, W, 0.05], [0, 0, 0.05, D], [W - 0.05, 0, 0.05, MR.door0], [W - 0.05, MR.door1, 0.05, D - MR.door1]]) { B.b(x, 0, z, w, 0.14, d, '#7d745f'); B.b(x, 0.95, z, w, 0.05, d, '#a89d7f'); }
     for (const z of [3, 7, 11]) for (const x of [4, 9, 14]) B.b(x, HIGH - 0.05, z, 2.2, 0.05, 0.3, '#fffbe6', 0, 0.8);
     // desks: they sit north of theirs and look at you
     for (const { x, z } of DESKS) {
@@ -105,6 +118,10 @@
       for (let i = 0; i < 20; i++) { const h = fnv(x0 + 'h' + i), y = 0.15 + (h % 9) * 0.07; B.b(x0 + i * 0.25, 1.05, 0.03, 0.25, y, 0.025, night ? '#1b2142' : mixc('#7b8aa8', b, 0.25), 0, 1); if (night && h % 3) B.b(x0 + i * 0.25 + 0.08, 1.1 + (h >>> 4) % 4 * 0.05, 0.04, 0.06, 0.05, 0.02, '#ffd86b', 0, 1); }
       for (const x of [1.62, 3.32]) B.b(x0 + x, 1.05, 0.04, 0.06, 1.76, 0.04, '#efeadb'); B.b(x0 - 0.2, 0.93, 0, 5.4, 0.08, 0.22, '#e2dccb');
     }
+    B.b(MR.x1 - 0.04, 0.95, 7.9, 0.04, 1.95, 4.2, '#efeadb');   // and the window of the meeting room
+    for (let i = 0; i < 8; i++) B.b(MR.x1 - 0.05, 1.05 + i * 0.22, 8, 0.03, 0.22, 4, mixc(b, t, i / 7), 0, 1);
+    for (let i = 0; i < 16; i++) { const h = fnv('m' + i); B.b(MR.x1 - 0.055, 1.05, 8 + i * 0.25, 0.025, 0.15 + (h % 9) * 0.07, 0.25, night ? '#1b2142' : mixc('#7b8aa8', b, 0.25), 0, 1); }
+    B.b(MR.x1 - 0.08, 1.05, 9.97, 0.04, 1.76, 0.06, '#efeadb');
     return B;
   }
   // what the shop delivered
@@ -122,7 +139,7 @@
   const GOODS_SOLID = { fish: [17.9, 5, 0.5, 1.2], juke: [16.6, 14.9, 1, 0.7] };
 
   // ------------------------------------------------------------------ state
-  const S = { rev: 0, boot: '', loaded: false, okAt: 0, sessions: [], needs: [], asks: [], game: null, full: null, owner: 'boss', version: '' };
+  const S = { rev: 0, boot: '', loaded: false, okAt: 0, sessions: [], needs: [], asks: [], game: null, full: null, owner: 'boss', version: '', log: new Map() };
   const you = { x: 10, z: 14.9, yaw: 0, pitch: -0.08, step: 0, fast: 0 };
   let hold = null;                 // what you carry: {kind: 'job'|'done'|'mug'|'can'|'cat', …}
   let playing = false, target = null, closing = 0, party = 0;
@@ -174,6 +191,8 @@
       Object.assign(S, { boot: j.boot, version: j.version, rev: j.rev, okAt: now(), sessions: j.sessions || [], needs: j.needs || [], asks: j.asks || [], guard: j.guard, loaded: true });
       if (j.game) S.game = Object.assign({}, S.full || {}, j.game);
       staff(first); dress();
+      for (const ev of j.events || []) if (['post', 'peer', 'reply'].includes(ev.kind) && ev.from && ev.from.sid) S.log.set(ev.id, ev);
+      if (S.log.size > 900) for (const k of [...S.log.keys()].slice(0, 300)) S.log.delete(k);
       if (!first) for (const ev of j.events || []) if (ev.ts > since - 1500) happen(ev);
       $('lost').hidden = true;
       if (first) full().then(dress).catch(() => {});
@@ -183,27 +202,33 @@
   }
   function news() {
     const c = S.asks.length + S.needs.length, n = S.sessions.length, p = S.game ? S.game.pile : 0;
-    return `${n} ${n === 1 ? 'person is' : 'people are'} in. ` + (c ? `${c} ${c === 1 ? 'wants' : 'want'} a word with you. ` : 'Nobody needs you right now. ') + (p ? `${p} finished ${p === 1 ? 'folder waits' : 'folders wait'} for a look.` : '');
+    let was = 0; try { was = +(localStorage.getItem('plFloor.seen') || 0); } catch (e) { /* private mode */ }
+    const fresh = was ? [...S.log.values()].filter(e => e.kind === 'post' && e.type === 'checkin' && /^done\b/i.test(e.text || '') && e.ts > was) : [];
+    try { localStorage.setItem('plFloor.seen', String(now())); } catch (e) { /* fine */ }
+    const since = fresh.length && now() - was > 1800000 ? `Since you were last here, ${ago(was)}, ${fresh.length} ${fresh.length === 1 ? 'thing' : 'things'} got finished. ` : '';
+    return since + `${n} ${n === 1 ? 'person is' : 'people are'} in. ` + (c ? `${c} ${c === 1 ? 'wants' : 'want'} a word with you. ` : 'Nobody needs you right now. ') + (p ? `${p} finished ${p === 1 ? 'folder waits' : 'folders wait'} for a look.` : '');
   }
 
   // ------------------------------------------------------------------ the people: who sits where, and how they get there
   const SEATS = 'plFloor.seats'; let seats = {}; try { seats = JSON.parse(localStorage.getItem(SEATS) || '{}') || {}; } catch (e) { /* private mode */ }
   const stateOf = p => S.needs.some(n => n.sid === p.sid) || p.s.status === 'waiting' ? 'need' : S.asks.some(a => a.sid === p.sid) ? 'asks' : p.s.status === 'busy' ? 'busy' : p.s.status === 'shell' ? 'shell' : 'idle';
   function spotFor(p) {
+    if (p.line < 0 && p.meet >= 0) return { x: CHAIRS[p.meet][0], z: CHAIRS[p.meet][1], yaw: CHAIRS[p.meet][2], y: 0 };
     if (p.line >= 0) return { x: LINE[p.line], z: 11.95, yaw: 0, y: 0, stand: true };
     if (p.couch >= 0) return { x: COUCH[p.couch][0], z: COUCH[p.couch][1], yaw: -Math.PI / 2, y: 0.16 };
     if (p.desk >= 0) return { x: DESKS[p.desk].x, z: DESKS[p.desk].z - 0.68, yaw: 0, y: 0 };
     return { x: 16.6 - (fnv(p.sid) % 5) * 0.8, z: 10.9, yaw: Math.PI, y: 0, stand: true };
   }
+  const meeting = () => (S.game && S.game.meeting) || null;
   function staff(first) {
     assignShirts(S.sessions);
     const here = new Set(S.sessions.map(s => s.sid));
     for (const s of S.sessions) {
       let p = people.get(s.sid);
-      if (!p) { people.set(s.sid, p = { sid: s.sid, desk: -1, couch: -1, line: -1, x: DOOR.x, z: DOOR.z, y: 0, yaw: Math.PI / 2, path: [], meshes: {}, step: 0, words: null }); p.fresh = first; }
+      if (!p) { people.set(s.sid, p = { sid: s.sid, desk: -1, couch: -1, line: -1, meet: -1, x: DOOR.x, z: DOOR.z, y: 0, yaw: Math.PI / 2, path: [], meshes: {}, step: 0, words: null }); p.fresh = first; }
       p.s = s; p.leaving = false;
       const shirt = shirts.get(baseName(s.label)); if (shirt !== p.shirt) { p.shirt = shirt; for (const m of Object.values(p.meshes)) world.drop(m); p.meshes = {}; }
-      const rest = s.status === 'idle' && now() - (s.updatedAt || now()) > 7200000 && stateOf(p) === 'idle', was = p.line + ':' + p.couch + ':' + p.desk;
+      const rest = !(meeting() && meeting().sids.includes(s.sid)) && s.status === 'idle' && now() - (s.updatedAt || now()) > 7200000 && stateOf(p) === 'idle', was = p.meet + ':' + p.line + ':' + p.couch + ':' + p.desk;
       const others = [...people.values()].filter(o => o !== p && !o.leaving);
       if (!rest) p.couch = -1; else if (p.couch < 0) p.couch = [0, 1, 2].find(i => !others.some(o => o.couch === i)) ?? -1;
       if (p.couch >= 0) p.desk = -1;
@@ -214,7 +239,8 @@
       }
       const wants = ['need', 'asks'].includes(stateOf(p));
       if (!wants) p.line = -1; else if (p.line < 0) p.line = [0, 1, 2].find(i => !others.some(o => o.line === i)) ?? -1;
-      if (was !== p.line + ':' + p.couch + ':' + p.desk || p.fresh) go(p, spotFor(p), p.fresh || CALM);
+      p.meet = meeting() ? meeting().sids.indexOf(s.sid) : -1;
+      if (was !== p.meet + ':' + p.line + ':' + p.couch + ':' + p.desk || p.fresh) go(p, spotFor(p), p.fresh || CALM);
       p.fresh = false;
     }
     for (const p of people.values()) if (!here.has(p.sid) && !p.leaving) { p.leaving = true; delete seats[p.sid]; if (CALM) people.delete(p.sid); else go(p, { x: DOOR.x - 0.4, z: DOOR.z, yaw: -Math.PI / 2, y: 0, stand: true, out: true }); }
@@ -223,9 +249,17 @@
   function go(p, to, atOnce) {
     p.goal = to; p.face = to.yaw; if (!to.visit) p.errand = null;
     if (atOnce) { Object.assign(p, { x: to.x, z: to.z, y: to.y || 0, yaw: to.yaw, path: [], sits: !to.stand }); return; }
-    const lane = z => z < 2 ? 2 : z < 5 ? 2.05 : z < 8.2 ? 5.15 : z < 11 ? 8.25 : 11.2, a = p.sits && p.desk !== undefined ? lane(p.z) : p.z, b = to.stand && !to.visit ? to.z : to.x > 18 ? to.z : lane(to.z);
-    const side = (p.x + to.x) / 2 < 10 ? 3.4 : 16.7;
-    p.path = [[p.x, a], ...(Math.abs(a - b) > 0.6 ? [[side, a], [side, b]] : []), [to.x > 18 ? 18.2 : to.x, b], [to.x, to.z]]; p.sits = false; p.y = 0;
+    const lane = z => z < 2 ? 2 : z < 5 ? 2.05 : z < 8.2 ? 5.15 : z < 11 ? 8.25 : 11.2, outer = z => z > 10 ? 12.1 : 7.9, pre = [];
+    let x0 = p.x, a = p.sits ? lane(p.z) : p.z;
+    if (inRoom(to.x)) {
+      const o = outer(to.z), far = to.x > 25 ? [[26.4, o], [26.4, to.z]] : [[to.x, o]];
+      p.path = inRoom(p.x) ? [[p.x, outer(p.z)], [21.1, outer(p.z)]] : [[p.x, a], [16.7, a], [16.7, 9.75], [21.1, 9.75]];
+      p.path.push(...(to.x < 22 ? [[21.1, to.z]] : [[21.1, o], ...far]), [to.x, to.z]); p.sits = false; p.y = 0; return;
+    }
+    if (inRoom(p.x)) { const o = outer(p.z); pre.push(...(p.x > 25 ? [[26.4, p.z], [26.4, o]] : p.x < 22 ? [] : [[p.x, o]]), [21.1, p.x < 22 ? p.z : o], [21.1, 9.75], [16.7, 9.75]); x0 = 16.7; a = 9.75; }
+    const b = to.stand && !to.visit ? to.z : to.x > 18 ? to.z : lane(to.z);
+    const side = (x0 + to.x) / 2 < 10 ? 3.4 : 16.7;
+    p.path = [...pre, [x0, a], ...(Math.abs(a - b) > 0.6 ? [[side, a], [side, b]] : []), [to.x > 18 ? 18.2 : to.x, b], [to.x, to.z]]; p.sits = false; p.y = 0;
   }
   function walkPeople(dt) {
     for (const p of [...people.values()]) {
@@ -260,7 +294,7 @@
   }
   /** A message from one to another: walk over, say it, listen, walk back. Whoever can't get up throws a paper plane. */
   function visit(a, b, text) {
-    if (CALM || a.errand || a.path.length || a.line >= 0 || a.couch >= 0 || b.desk < 0 || a.leaving || b.leaving || !b.sits || (b.guest && b.guest.until > now() - 500)) return false;
+    if (CALM || a.errand || a.path.length || a.line >= 0 || a.couch >= 0 || b.desk < 0 || a.meet >= 0 || b.meet >= 0 || a.leaving || b.leaving || !b.sits || (b.guest && b.guest.until > now() - 500)) return false;
     a.errand = { b, text, until: 0 }; b.guest = { p: a, until: now() + 30000 };
     go(a, { x: DESKS[b.desk].x + 1.2, z: DESKS[b.desk].z - 0.6, yaw: -Math.PI / 2, y: 0, stand: true, visit: true });
     return true;
@@ -271,7 +305,7 @@
   let dressed = '';
   /** Everything that changes now and then: folders, papers on the board, screens, lamps, what the shop brought. */
   function dress() {
-    const g = S.game, sig = JSON.stringify([g && g.owned, g && g.dry, wet.size, S.full && S.full.cards.map(c => c.id), hold && hold.id, g && g.today, S.full && S.full.jobs && S.full.jobs.list.length, [...people.values()].map(p => [p.desk, stateOf(p), (p.s.activity || {}).kind]), guard(), S.game && S.game.closed && 1, hour | 0]);
+    const g = S.game, sig = JSON.stringify([g && g.owned, g && g.dry, wet.size, S.full && S.full.cards.map(c => c.id), hold && hold.id, g && g.today, S.full && S.full.jobs && S.full.jobs.list.length, [...people.values()].map(p => [p.desk, stateOf(p), (p.s.activity || {}).kind]), guard(), S.game && S.game.closed && 1, hour | 0, meeting() && meeting().ts]);
     if (sig === dressed) return; dressed = sig;
     const B = new Boxes(), G = new Boxes(), D2 = new Boxes(), t = trays();
     for (const [i, d] of DESKS.entries()) {
@@ -286,6 +320,7 @@
     jobs.slice(0, 40).forEach((j, i) => { const c = j.state === 'yours' ? '#ff9a8a' : ['#f7e36b', '#ffffff', '#bfe3f2'][i % 3]; B.b(0.045, 2.02 - Math.floor(i / 10) * 0.3, 7.62 - (i % 10) * 0.275, 0.008, 0.22, 0.2, c, 0, 0.35); B.b(0.05, 2.21 - Math.floor(i / 10) * 0.3, 7.71 - (i % 10) * 0.275, 0.015, 0.03, 0.03, '#c93b2e'); });
     const n = Math.min(25, doneToday()); for (let i = 0; i < n; i++) B.b(0.045, 1.95 - Math.floor(i / 10) * 0.3, 10.35 - (i % 10) * 0.16, 0.006, 0.2, 0.03, i % 5 === 4 ? '#c93b2e' : '#1b1b1b');
     B.b(19.2, 2.3, 2.85, 0.3, 0.16, 0.3, guard(), 0, 0.9); for (let i = 0; i < 6; i++) for (let k = 0; k < 3; k++) B.b(18.85, 0.33 + i * 0.33, 2.45 + k * 0.14, 0.02, 0.05, 0.05, fnv(i + 'k' + k) % 4 ? '#4dff7a' : '#1f5130', 0, 1);
+    if (meeting()) { B.b(22.58, 1.12, MR.z0 + 0.05, 2.24, 1.26, 0.01, '#0f2a3a', 0, 1); for (let i = 0; i < 6; i++) B.b(22.7, 2.2 - i * 0.17, MR.z0 + 0.06, 0.5 + (fnv('s' + i) % 9) * 0.16, 0.06, 0.008, i ? '#8fd0e8' : '#ffd23f', 0, 1); folder(B, 23.55, 0.77, 9.8, '#d9b45c'); }
     set('stuff', B);
     set('leaves', leaves(g && g.dry && wet.size < PLANTS.length));
     for (const k of (g && g.owned) || []) if (GOODS[k]) { GOODS[k](G); if (GOODS_SOLID[k] && !GOODS_SOLID[k].in) { solid(...GOODS_SOLID[k]); GOODS_SOLID[k].in = true; } }
@@ -320,6 +355,9 @@
     if (hold && hold.kind === 'mug') add(19.2, 1.2, 7.5, 0.55, 'Put the cup back', drop);
     PLANTS.forEach(([x, z], i) => { if (g && g.lights.water) return; if (hold && hold.kind === 'can') { if (!wet.has(i)) add(x, 0.8, z, 0.45, 'Water it', () => water(i)); } else if (!hold) add(x, 0.8, z, 0.45, 'Take the watering can', () => take({ kind: 'can' })); });
     if (!cat.held && !hold) add(cat.x, 0.25, cat.z, 0.35, 'Pick up the cat', () => { cat.held = true; take({ kind: 'cat' }); });
+    const mt = meeting();
+    if (!hold || hold.kind === 'job') add(MR.x, 0.85, MR.z, 1.05, hold ? `Put ${hold.job.id} on the table: call a meeting` : mt ? 'The meeting: ' + clip(mt.topic, 50) : 'Call a meeting', () => hold || !mt ? callMeeting() : minutes(), 3.3);
+    if (mt) add(23.7, 1.7, MR.z0, 1.1, 'What came out so far', minutes, 4);
     add(19, 1.3, 3, 0.8, 'The servers: who works on what', rack);
     add(0.05, 1.3, 13.08, 0.24, g && g.closed ? 'The day is closed' : 'Lights out: close the day', closeDay);
     if (g && (g.owned || []).includes('juke')) add(17.1, 0.9, 14.9, 0.5, 'Play a tune', tune);
@@ -413,6 +451,34 @@
     if (!all.length) return note('Nobody takes messages right now.');
     show('Megaphone: all ' + all.length, el('p', 'm', all.map(p => p.s.label).join(', ')), t, out, row(el('span', 'sp'), btn('Never mind', hide), sender('Tell everybody', all, () => t.value.trim(), out, () => { for (const p of all) words(p, 'Heard you, boss.', 4000); hide(); }))); t.focus();
   }
+  /** Several people on one job. The first one ticked leads. You read and change the invitation before it goes out. */
+  function callMeeting() {
+    const job = hold && hold.kind === 'job' ? hold.job : null, rank = { idle: 0, shell: 1, busy: 2, waiting: 3 };
+    const all = [...people.values()].filter(p => p.s.sendable && !p.leaving).sort((a, b) => rank[a.s.status] - rank[b.s.status]); if (all.length < 2) return note('A meeting needs two people who take messages.');
+    const pick = [], topic = el('input'), t = el('textarea'), out = el('div', 'm'), ol = el('ol'); let mine = false;
+    topic.maxLength = 160; topic.value = job ? job.title : ''; topic.placeholder = 'What is it about?'; topic.setAttribute('aria-label', topic.placeholder); t.maxLength = 8000; t.setAttribute('aria-label', 'The invitation');
+    const paint = () => {
+      for (const b of ol.querySelectorAll('button')) { const k = pick.indexOf(b._p); b.setAttribute('aria-pressed', k >= 0); b.firstChild.textContent = k === 0 ? '★ ' : k > 0 ? '✓ ' : '\u00a0\u00a0 '; b.lastChild.textContent = (k === 0 ? ' leads' : '') + ', ' + (b._p.s.status === 'busy' ? 'working' : b._p.s.status === 'waiting' ? 'waiting' : 'has time'); }
+      if (!mine) t.value = pick.length > 1 && topic.value.trim() ? RULES.meeting(topic.value.trim(), pick.map(p => p.s.label), job) : '';
+      go.disabled = pick.length < 2 || !topic.value.trim();
+    };
+    for (const p of all) { const b = btn('', () => { const k = pick.indexOf(p); if (k >= 0) pick.splice(k, 1); else if (pick.length < CHAIRS.length) pick.push(p); else { out.textContent = 'Six chairs, six people.'; } paint(); }); b._p = p; b.append(el('b', '', ''), el('b', '', p.s.label), el('span', 'm', '')); const li = el('li'); li.append(b); ol.append(li); }
+    topic.addEventListener('input', paint); t.addEventListener('input', () => { mine = !!t.value.trim(); });
+    const go = sender('Call them in', () => pick, () => t.value.trim(), out, async () => {
+      const label = (job ? job.id + ': ' : '') + topic.value.trim(), sids = pick.map(p => p.sid); if (job) hold = null; hide();
+      try { const j = await move('meet', JSON.stringify({ topic: label, sids })); staff(false); dressed = ''; dress(); note(j.said); } catch (e) { oops(e); }
+    });
+    show(job ? 'A meeting about ' + job.id : 'Call a meeting', topic, el('div', 'm', 'Who comes? The first one leads.'), ol, t, out, row(el('span', 'sp'), btn('Never mind', hide), go)); paint(); topic.focus();
+  }
+  function minutes() {
+    const m = meeting(); if (!m) return note('No meeting is on.');
+    const who = id => { const p = people.get(id); return p ? p.s.label : 'somebody who has left'; }, lead = people.get(m.sids[0]), ol = el('ol'), out = el('div', 'm');
+    const said = [...S.log.values()].filter(e => e.ts >= m.ts && m.sids.includes(e.from.sid) && (e.text || '').trim() && (e.kind !== 'post' || ['checkin', 'say', 'help', 'answer'].includes(e.type))).sort((a, b) => b.ts - a.ts).slice(0, 25);
+    for (const e of said) { const li = el('li'); li.append(el('b', '', who(e.from.sid)), el('span', 'm', (e.kind === 'peer' ? ' to ' + ((e.to || [])[0] || {}).label : '') + ', ' + ago(e.ts)), el('div', '', clip(e.text, 320))); li.style.padding = '5px 9px'; ol.append(li); }
+    show(m.topic, el('div', 'm', m.sids.map((s, i) => (i ? '' : '★ ') + who(s)).join(', ') + ' · since ' + ago(m.ts).replace(' ago', '')), said.length ? ol : el('div', 'paper', 'Nobody has said anything yet.'), out,
+      row(btn('End the meeting', async () => { try { const j = await move('meet', ''); hide(); staff(false); dressed = ''; dress(); note(j.said + ' Everybody goes back to work.'); } catch (e) { oops(e); } }), el('span', 'sp'), lead && lead.s.sendable && sender('Ask ' + clip(lead.s.label, 24) + ' for the result', [lead], 'Please tell me in a few sentences what the meeting about “' + m.topic + '” has brought so far, and what is still open.', out, () => { hide(); note('Asked. The answer comes as a word over ' + lead.s.label + '’s head, and on the screen here.'); })));
+  }
+
   function phone() {
     const c = S.asks[0] || S.needs[0]; if (!c) return note('No calls. Nobody waits for you.');
     const p = people.get(c.sid); if (p) meet(p);
@@ -463,7 +529,8 @@
   // ------------------------------------------------------------------ you
   const keys = new Set(), stick = { x: 0, y: 0 }; let touch = false, mouse = null, drag = null;
   const eyeY = () => 1.62 + (CALM ? 0 : Math.sin(you.step * 5.2) * 0.022);
-  const blocked = (x, z, r = 0.27) => x < r + 0.05 || z < r + 0.05 || x > W - r - 0.05 || z > D - r - 0.05 || solids.some(s => x > s[0] - r && x < s[2] + r && z > s[1] - r && z < s[3] + r) || (r > 0.25 && [...people.values()].some(p => Math.hypot(x - p.x, z - p.z) < r + 0.2 && Math.hypot(x - p.x, z - p.z) < Math.hypot(you.x - p.x, you.z - p.z)));
+  const roomy = (x, z, r) => (x > r + 0.05 && z > r + 0.05 && x < W - r - 0.05 && z < D - r - 0.05) || (x > W - 1 && x < MR.x0 + 1 && z > MR.door0 + r && z < MR.door1 - r) || (x > MR.x0 + r + 0.05 && x < MR.x1 - r - 0.05 && z > MR.z0 + r + 0.05 && z < MR.z1 - r - 0.05);
+  const blocked = (x, z, r = 0.27) => !roomy(x, z, r) || solids.some(s => x > s[0] - r && x < s[2] + r && z > s[1] - r && z < s[3] + r) || (r > 0.25 && [...people.values()].some(p => Math.hypot(x - p.x, z - p.z) < r + 0.2 && Math.hypot(x - p.x, z - p.z) < Math.hypot(you.x - p.x, you.z - p.z)));
   function walk(dt) {
     if (!playing || box.open) return;
     const on = (...k) => k.some(c => keys.has(c)) ? 1 : 0;
@@ -499,7 +566,21 @@
   $('act').addEventListener('click', use); $('put').addEventListener('click', drop);
   function begin() { playing = true; $('start').hidden = true; $('cv').focus(); if (touch) { $('stick').hidden = false; } lock(); }
   if (matchMedia('(pointer: coarse)').matches) { touch = true; $('keys').textContent = 'The left thumb walks, the right one looks around. The round button uses what you look at.'; $('dot').hidden = false; }
-  $('go').addEventListener('click', begin);
+  $('go').addEventListener('click', () => { round = false; begin(); });
+  $('goround').addEventListener('click', () => { round = true; begin(); });
+
+  // ------------------------------------------------------------------ your round: from one thing to the next, and then it is over
+  let round = false, rounds = 0;
+  function nextStop() {
+    const c = S.asks[0] || S.needs[0], g = S.game; if (!g) return null;
+    if (c && people.get(c.sid)) { const p = people.get(c.sid); return { x: p.x, z: p.z, text: p.s.label + ' wants a word' }; }
+    if (hold && hold.kind === 'done') return { x: 11, z: 13.2, text: 'stamp it at your desk' };
+    const t = [...trays()].map(([k, l]) => ({ x: k === 'you' ? 11 : DESKS[k].x + 0.6, z: k === 'you' ? 13.2 : DESKS[k].z, n: l.length, k })).sort((a, b) => Math.hypot(a.x - you.x, a.z - you.z) - Math.hypot(b.x - you.x, b.z - you.z))[0];
+    if (t) return { x: t.x, z: t.z, text: `${t.n} finished ${t.n === 1 ? 'folder' : 'folders'}` + (t.k === 'you' ? ' on your desk' : '') };
+    if (!g.lights.water) { const i = [0, 1, 2].filter(k => !wet.has(k)).sort((a, b) => Math.hypot(PLANTS[a][0] - you.x, PLANTS[a][1] - you.z) - Math.hypot(PLANTS[b][0] - you.x, PLANTS[b][1] - you.z))[0]; return { x: PLANTS[i][0], z: PLANTS[i][1], text: 'the plants need water' }; }
+    return null;
+  }
+  function endRound() { round = false; confetti(you.x + Math.sin(you.yaw) * 1.6, 1.7, you.z - Math.cos(you.yaw) * 1.6); note('That was your round. Everybody was heard, everything is seen. The rest of the day is yours.', 7000); }
 
   // ------------------------------------------------------------------ names over heads, hints, and the thing in your hand
   const tags = new Map();
@@ -522,9 +603,10 @@
     const h = $('hint'), text = target ? target.text : ''; if (h._t !== text) { h._t = text; h.textContent = ''; if (text) { if (!touch) h.append(el('kbd', '', 'E')); h.append(document.createTextNode(text)); } }
     if (touch) { $('act').hidden = !target; $('put').hidden = !hold || box.open; }
     const what = hold ? hold.kind === 'job' ? hold.job.id + ': ' + clip(hold.job.title, 60) : hold.kind === 'done' ? 'Finished: ' + clip(hold.card.text, 60) : NAMES[hold.kind] : ''; $('held').hidden = !what; $('held').textContent = what;
-    const c = [...S.asks, ...S.needs]; let where = '';
-    if (c.length) { const p = people.get(c[0].sid); if (p) { const a = Math.atan2(p.x - you.x, -(p.z - you.z)) - you.yaw, k = Math.atan2(Math.sin(a), Math.cos(a)); where = Math.abs(k) < 0.5 ? '▲' : Math.abs(k) > 2.4 ? '▼' : k > 0 ? '▶' : '◀'; } }
-    const ct = c.length ? `${where} ${c.length === 1 ? '1 wants a word' : c.length + ' want a word'}` : ''; if ($('calls').textContent !== ct) $('calls').textContent = ct;
+    const c = [...S.asks, ...S.needs]; let where = '', stop = null;
+    if (round && playing && S.full) { stop = nextStop(); if (!stop && !hold && !box.open) endRound(); }
+    if (c.length || stop) { const p = stop || people.get(c[0].sid); if (p) { const a = Math.atan2(p.x - you.x, -(p.z - you.z)) - you.yaw, k = Math.atan2(Math.sin(a), Math.cos(a)); where = Math.abs(k) < 0.5 ? '▲' : Math.abs(k) > 2.4 ? '▼' : k > 0 ? '▶' : '◀'; } }
+    const ct = stop ? `${where} ${stop.text}` : c.length ? `${where} ${c.length === 1 ? '1 wants a word' : c.length + ' want a word'}` : ''; if ($('calls').textContent !== ct) $('calls').textContent = ct;
   }
 
   // ------------------------------------------------------------------ the picture
@@ -556,7 +638,8 @@
     const amb = closed ? [0.3, 0.32, 0.46] : night ? [0.52, 0.49, 0.52] : dusk ? [0.86, 0.76, 0.68] : [0.98, 0.97, 0.93];
     const lights = [];
     if (night && !closed) for (const z of [3.1, 7.1, 11.1]) for (const x of [5.1, 10.1, 15.1]) lights.push([x, 2.7, z, 1.7, '#ffe2b0']);
-    for (const p of people.values()) { if (p.desk < 0 || p.path.length) continue; const st = stateOf(p), d = DESKS[p.desk]; if (st === 'busy' || st === 'shell') lights.push([d.x - 0.4, 1.1, d.z - 0.5, night ? 0.9 : 0.35, '#9fd4ff']); else if ((st === 'need' || st === 'asks') && (CALM || t % 1.2 < 0.7)) lights.push([d.x - 0.5, 1.5, d.z, 0.9, st === 'need' ? '#ff4a38' : '#ffb000']); }
+    if (night && !closed) for (const z of [8.7, 11.3]) lights.push([23.7, 2.7, z, 1.7, '#ffe2b0']);
+    for (const p of people.values()) { if (p.desk < 0 || p.path.length || p.meet >= 0) continue; const st = stateOf(p), d = DESKS[p.desk]; if (st === 'busy' || st === 'shell') lights.push([d.x - 0.4, 1.1, d.z - 0.5, night ? 0.9 : 0.35, '#9fd4ff']); else if ((st === 'need' || st === 'asks') && (CALM || t % 1.2 < 0.7)) lights.push([d.x - 0.5, 1.5, d.z, 0.9, st === 'need' ? '#ff4a38' : '#ffb000']); }
     if (party > now()) ['#ff4d6d', '#4db8ff', '#4dff7a', '#c77dff'].forEach((c, i) => lights.unshift([10 + Math.cos(t * 1.4 + i * 1.6) * 5, 1.5, 7 + Math.sin(t * 1.4 + i * 1.6) * 4, 2.2, c]));
     world.begin({ x: you.x, y: eyeY(), z: you.z, yaw: you.yaw, pitch: you.pitch }, innerWidth < innerHeight ? 1.45 : 1.15, amb, lights, [0.08, 0.07, 0.06]);
     for (const k of ['room', 'sky', 'leaves', 'goods', 'stuff']) world.draw(M[k]);
@@ -575,6 +658,6 @@
 
   fetch('/api/config').then(r => r.json()).then(c => { S.owner = c.owner || 'boss'; if (c.owner) document.querySelector('#start b').textContent = 'Good to see you, ' + c.owner + '.'; }).catch(() => {});
   // Test hooks, and handy in the console.
-  window.floor = { S, you, people, happen, begin, use, drop, things, hide, holding: () => hold, target: () => target && target.text, stand(x, z, yaw = 0, pitch = 0) { Object.assign(you, { x, z, yaw, pitch }); }, face(x, y, z) { you.yaw = Math.atan2(x - you.x, -(z - you.z)); you.pitch = Math.atan2(y - 1.62, Math.hypot(x - you.x, z - you.z)); }, blocked };
+  window.floor = { S, you, people, happen, stop: nextStop, onRound: () => round, meeting, chairs: CHAIRS, begin, use, drop, things, hide, holding: () => hold, target: () => target && target.text, stand(x, z, yaw = 0, pitch = 0) { Object.assign(you, { x, z, yaw, pitch }); }, face(x, y, z) { you.yaw = Math.atan2(x - you.x, -(z - you.z)); you.pitch = Math.atan2(y - 1.62, Math.hypot(x - you.x, z - you.z)); }, blocked };
   poll(); requestAnimationFrame(frame);
 })();

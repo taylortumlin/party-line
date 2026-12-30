@@ -2402,7 +2402,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(400, {"error": "bad json"})
         if path == "/api/game":
             with ROOM.lock:
-                ok, said = GAME.play(str(body.get("op") or ""), str(body.get("arg") or "")[:80], len(needs()) + len(asks()))
+                ok, said = GAME.play(str(body.get("op") or ""), str(body.get("arg") or "")[:1000], len(needs()) + len(asks()))
                 return self._json(200, {"ok": ok, "said": said, "game": game_state(full=True)})
         text = body.get("text")
         pids = body.get("targets")

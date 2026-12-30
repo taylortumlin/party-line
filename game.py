@@ -19,6 +19,8 @@ DONE_RE = re.compile(r"done\b[\s:.,!-]*", re.I)
 PAY_DONE, PAY_HELP, PAY_TALK, PAY_STAMP, PAY_LIGHT = 10, 10, 5, 2, 10
 PILE_DAYS, PILE_MAX = 2, 12          # the pile is always small enough to finish
 KEEP_STAMPS = 1000
+MEETING_S, MEETING_MAX = 12 * 3600, 6
+SID_RE = re.compile(r"[0-9a-f-]{36}")
 DRY_AFTER_S = 40 * 3600
 LEVELS = [(0, "Back room"), (300, "Shop floor"), (800, "Small office"), (1600, "Whole floor"),
           (3000, "Own building"), (6000, "Head office")]
@@ -63,7 +65,7 @@ class Game:
 
     # ---- the owner's own moves
     def load(self):
-        blank = {"v": 1, "bought": {}, "stamped": [], "stamps": 0, "bonus": 0, "watered": 0, "closed": {}, "hushed": []}
+        blank = {"v": 1, "bought": {}, "stamped": [], "stamps": 0, "bonus": 0, "watered": 0, "closed": {}, "hushed": [], "meeting": {}}
         try:
             with open(self.path, encoding="utf-8") as fh:
                 got = json.load(fh)
@@ -171,13 +173,34 @@ class Game:
             return {"coins": self.coins(), "earned": e, "level": {"n": i + 1, "name": name, "from": at, "next": nxt},
                     "owned": sorted(self.mine["bought"]), "pile": len(self.pile()), "lights": self.lights(waiting),
                     "dry": now - self.mine["watered"] > DRY_AFTER_S * 1000, "closed": self.mine["closed"].get(day_of(now)),
-                    "days": len(self.mine["closed"]), "star": self.star(), "today": self.finished_today(), "ranks": {s: self.rank(s) for s in sids}}
+                    "days": len(self.mine["closed"]), "star": self.star(), "meeting": self.meeting(), "today": self.finished_today(), "ranks": {s: self.rank(s) for s in sids}}
 
     def details(self, sids, waiting):
         with self.lock:
             return dict(self.summary(sids, waiting), cards=self.pile(),
                         shop=[{"id": i, "name": n, "price": p, "what": w, "owned": i in self.mine["bought"]}
                               for i, n, p, w in SHOP])
+
+    def meeting(self):
+        m = self.mine["meeting"]
+        return m if m and self.clock() * 1000 - m.get("ts", 0) < MEETING_S * 1000 else None
+
+    def call_meeting(self, arg, now):
+        """arg: {"topic", "sids" (the first one leads)} as JSON, or nothing to end the meeting. It only says who sits
+        in the room; the page has sent the invitation itself, like any other message of the owner's."""
+        if not arg:
+            self.mine["meeting"] = {}
+            return "The meeting is over."
+        try:
+            got = json.loads(arg)
+            sids, topic = got["sids"], " ".join(str(got["topic"]).split())[:200]
+            good = isinstance(sids, list) and 2 <= len(set(sids)) == len(sids) <= MEETING_MAX and all(SID_RE.fullmatch(s) for s in sids)
+        except (ValueError, KeyError, TypeError):
+            good = False
+        if not good or not topic:
+            return None
+        self.mine["meeting"] = {"topic": topic, "sids": sids, "ts": now}
+        return "They are on their way."
 
     # ---- moves
     def play(self, op, arg, waiting):
@@ -208,6 +231,10 @@ class Game:
             elif op == "hush":
                 m["hushed"] = (m["hushed"] + [arg])[-200:]
                 said = "Put aside. It rings again when it asks something new."
+            elif op == "meet":
+                said = self.call_meeting(arg, now)
+                if not said:
+                    return False, "A meeting needs a subject and two to six people."
             elif op == "close":
                 if day_of(now) in m["closed"]:
                     return False, "Today is closed already."

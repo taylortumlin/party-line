@@ -97,6 +97,21 @@ class GameTest(unittest.TestCase):
         self.assertEqual(self.g.rank(A), {"stars": 1, "name": "On the team", "done": 2, "helps": 0, "next": 1})
         self.assertEqual(self.g.rank("nobody")["stars"], 0)
 
+    def test_a_meeting_is_two_to_six_people_and_ends(self):
+        meet = lambda topic, *sids: self.g.play("meet", json.dumps({"topic": topic, "sids": list(sids)}), 0)[0]
+        for bad in (meet("x"), meet("x", A), meet("x", A, A), meet("", A, B), meet("x", A, "not-a-session"), meet("x", *["%036d" % i for i in range(7)]),
+                    self.g.play("meet", "nonsense", 0)[0], self.g.play("meet", "[]", 0)[0], self.g.play("meet", '{"topic":"x","sids":[1,2]}', 0)[0]):
+            self.assertFalse(bad)
+        self.assertIsNone(self.g.summary([], 0)["meeting"])
+        self.assertTrue(meet(" the  old keys ", A, B))
+        self.assertEqual(self.g.summary([], 0)["meeting"], {"topic": "the old keys", "sids": [A, B], "ts": int(NOON * 1000)})
+        self.assertEqual(self.g.earned(), 0)                         # talking about work is not work
+        self.now += 13 * 3600
+        self.assertIsNone(self.g.summary([], 0)["meeting"])
+        self.assertTrue(meet("again", B, A))
+        self.assertTrue(self.g.play("meet", "", 0)[0])
+        self.assertIsNone(self.g.summary([], 0)["meeting"])
+
     def test_kept_on_disk_privately_and_a_broken_file_is_not_lost(self):
         self.g.play("water", "", 0)
         self.assertEqual(stat.S_IMODE(os.stat(self.path).st_mode), 0o600)
