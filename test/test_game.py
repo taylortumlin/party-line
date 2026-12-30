@@ -15,11 +15,9 @@ import unittest
 from http.client import HTTPConnection
 from unittest import mock
 
-os.environ.setdefault("PARTY_LINE_DATA", tempfile.mkdtemp(prefix="party-line-game-data-"))
-os.environ.setdefault("PARTY_LINE_RELAY", "0")
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import game    # noqa: E402
-import server  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from test_parse import server  # noqa: E402  (it puts the test settings in place before server.py loads; one server for all tests)
+import game                    # noqa: E402
 
 A, B = "aaaaaaaa-0000-0000-0000-000000000001", "bbbbbbbb-0000-0000-0000-000000000002"
 NOON = time.mktime((2026, 5, 4, 12, 0, 0, 0, 0, -1))

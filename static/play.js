@@ -114,7 +114,10 @@
   }
 
   // ------------------------------------------------------------------ the switchboard: answer who waits
-  const JACKS = [['Yes', 'Yes, go ahead.'], ['No', 'No, hold off.'], ['You decide', 'Use your best judgment.'], ['Tell me more', 'Tell me more before I answer.']];
+  // An answer from here reaches a session as a message, not as words typed in its own window, and a quick yes must not
+  // pass for more than it is. So the two answers that let a session go on say how far they reach.
+  const REACH = ' (From the switchboard: this counts for ordinary work. For deleting, money, keys, access or anything public, ask me in your own window.)';
+  const JACKS = [['Yes', 'Yes, go ahead.' + REACH], ['No', 'No, hold off.'], ['You decide', 'Use your best judgment.' + REACH], ['Tell me more', 'Tell me more before I answer.']];
   const NS = 'http://www.w3.org/2000/svg';
   K.dlg.call = (d, box, links, first) => {
     const list = calls();
@@ -142,10 +145,22 @@
       r.append(el('span', 'grow'), btn('Next ▶', '', () => K.open('call', { at: (d.at || 0) + 1 })));
       box.append(r, note);
     } else box.append(board(d, c, note), note);
-    if (c.link && !c.prompt) links.appendChild(K.link('Open the session', c.link));
     back(links);
   };
   const head = n => n ? 'Switchboard: ' + n + (n === 1 ? ' call' : ' calls') : 'Switchboard';
+  // Inside another app's page: Connect works only while the browser itself says that nothing covers it, so a page
+  // that was tampered with can't lay something over it and borrow a click. Browsers that can't tell (Safari) don't ask.
+  let seen = null, seeing = null;
+  function watch(node) {
+    if (seeing) seeing.disconnect();
+    seeing = seen = null;
+    if (window.parent === window || !window.IntersectionObserverEntry || !('isVisible' in IntersectionObserverEntry.prototype)) return;
+    seen = false;
+    seeing = new IntersectionObserver(es => { seen = es[es.length - 1].isVisible; }, { threshold: [0, 0.5, 1], trackVisibility: true, delay: 100 });
+    seeing.observe(node);
+  }
+  const covered = () => seen === false;
+
   // The patch cord: drag the plug to an answer, or tap the answer. Nothing goes out until Connect.
   function board(d, c, note) {
     const b = el('div', 'sb in'), svg = document.createElementNS(NS, 'svg'), cord = document.createElementNS(NS, 'path'), shine = document.createElementNS(NS, 'path');
@@ -188,6 +203,7 @@
     });
     async function send() {
       if (!pick || d.busy) return;
+      if (covered()) { say(note, 'Something lies over this button, so nothing was sent. Open Party Line in its own window.', true); return; }
       const w = workers.get(c.sid);
       if (!w) { say(note, 'That session has ended.', true); return; }
       d.busy = true; go.disabled = true; say(note, 'Connecting…');
@@ -205,7 +221,10 @@
       catch (e) { say(note, 'That did not work: ' + e.message, true); }
     }), el('span', 'grow'), go);
     b.append(svg, row, plug);
-    const wrap = el('div', 'sbw'); wrap.append(b, foot);
+    const wrap = el('div', 'sbw'), reach = el('div', 'm', 'Counts for ordinary work. Deleting, money, keys, access or anything public: ');
+    if (c.link) reach.append(K.link('answer in the session', c.link), document.createTextNode('.')); else reach.append(document.createTextNode('answer in the session.'));
+    wrap.append(b, reach, foot);
+    watch(go);
     requestAnimationFrame(draw);
     return wrap;
   }

@@ -6,7 +6,7 @@
 
 *Today at the office* shows three lamps, and each one is a button:
 
-- **Calls.** The switchboard. A call is a session whose last words were a question to you, or one with a prompt open in its own window. For a question, drag the plug to *Yes*, *No*, *You decide* or *Tell me more* (or tap the answer), read what will be sent, and press *Connect*. Nothing goes out before that. *Own words…* opens the normal message box; *Put aside* stops the ringing until the session asks something new. A prompt can't be answered by a message (see README, Security model), so the switchboard links to the session instead.
+- **Calls.** The switchboard. A call is a session whose last words were a question to you, or one with a prompt open in its own window. For a question, drag the plug to *Yes*, *No*, *You decide* or *Tell me more* (or tap the answer), read what will be sent, and press *Connect*. Nothing goes out before that. A *Yes* or *You decide* from here says itself that it counts for ordinary work only: for deleting, money, keys, access or anything public, the session is told to ask you in its own window. *Own words…* opens the normal message box; *Put aside* stops the ringing until the session asks something new. A prompt can't be answered by a message (see README, Security model), so the switchboard links to the session instead.
 - **Finished.** The `done:` check-ins of the last two days, one card at a time, twelve at most. Stamp a card as seen, or ask its session about it. The whiteboard opens the pile, too.
 - **Plants.** Click them. After two dry days they turn brown.
 
@@ -40,5 +40,7 @@ Only `id` and `title` are required. `state` is `yours` (only you can do it: a cl
 ## Inside another app's page
 
 `PARTY_LINE_FRAME=https://app.example.com ./install.sh` lets that one site show the office in a frame. The page still comes straight from this Mac to your own device, with the same access rules as ever: the other app's server never sees the room and can't send into it. `office.html#play`, `#call`, `#pile`, `#shop` and `#jobs` open that part directly.
+
+Inside a frame, *Connect* works only while the browser says that nothing covers the button (Chrome and its relatives can tell, Safari can't).
 
 Inside the frame the page tells the surrounding page a few numbers, never any text: `{type: "party-line", calls, finished, live, working, coins, level}` with `postMessage`, to that origin only.
