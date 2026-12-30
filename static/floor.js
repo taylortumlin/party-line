@@ -26,10 +26,10 @@
   }
   const dark = (c, f) => '#' + [1, 3, 5].map(i => Math.round(parseInt(c.slice(i, i + 2), 16) * (1 - f)).toString(16).padStart(2, '0')).join('');
   const U = 0.125;   // one pixel of a person, in metres
-  /** pose: stand, walk1, walk2, sit, type, raise, sleep. Looks towards +z, feet (or chair) at y 0. */
+  /** pose: stand, hail, walk1, walk2, sit, type, raise, sleep. Looks towards +z, feet (or chair) at y 0. */
   function person(sid, shirt, pose) {
     const h = fnv(sid), skin = SKIN[h % SKIN.length], hair = HAIR[(h >>> 8) % HAIR.length], pants = PANTS[(h >>> 4) % PANTS.length], style = (h >>> 14) % 7;
-    const B = new Boxes(), low = !['stand', 'walk1', 'walk2'].includes(pose), y0 = low ? 0.3 - 3 * U : 0;
+    const B = new Boxes(), low = !['stand', 'hail', 'walk1', 'walk2'].includes(pose), y0 = low ? 0.3 - 3 * U : 0;
     const v = (c, r, w, n, z, d, col, g) => B.b((c - 3.5) * U, y0 + (13 - r - n) * U, z * U, w * U, n * U, d * U, col, 0, g || 0);   // column, row from the top, width, rows
     v(1, 0, 5, 5, -2.5, 5, skin); v(1, 0, 5, 1, -2.6, 5.2, hair); v(0.9, 0, 5.2, 4, -2.7, 1.6, hair); v(0.9, 0.9, 0.6, 1.3, -1.2, 2.6, hair); v(5.5, 0.9, 0.6, 1.3, -1.2, 2.6, hair);
     if (pose === 'sleep') { v(2, 2.4, 1, 0.3, 2.5, 0.15, dark(skin, 0.4)); v(4, 2.4, 1, 0.3, 2.5, 0.15, dark(skin, 0.4)); }
@@ -47,7 +47,7 @@
       else if (fwd) { v(c, 5.3, 1, 1.2, -0.6, 4.2, shirt); v(c, 5.3, 1, 1.2, 3.6, 1.2, skin); }
       else { v(c, 5, 1, 3, -0.6, 1.2, shirt); v(c, 8, 1, 1, -0.6, 1.2, skin); }
     };
-    sleeve(0, false, pose === 'type'); sleeve(6, pose === 'raise', pose === 'type');
+    sleeve(0, false, pose === 'type'); sleeve(6, pose === 'raise' || pose === 'hail', pose === 'type');
     if (low) { v(1.4, 9, 1.7, 1.4, -1, 4.6, pants); v(3.9, 9, 1.7, 1.4, -1, 4.6, pants); }
     else { const a = pose === 'walk1' ? 1.3 : pose === 'walk2' ? -1.3 : 0; v(1.4, 9, 4.2, 1, -1.2, 2.4, pants); v(1.4, 10, 1.7, 2.2, -1 + a, 2, pants); v(3.9, 10, 1.7, 2.2, -1 - a, 2, pants); v(1.4, 12.2, 1.7, 0.8, -1 + a, 2.7, '#191919'); v(3.9, 12.2, 1.7, 0.8, -1 - a, 2.7, '#191919'); }
     return B;
@@ -57,6 +57,7 @@
   const W = 20, D = 16, HIGH = 3.2;
   const DESKS = []; for (const z of [3.4, 6.5, 9.6]) for (const x of [5, 8.4, 11.8, 15.2]) DESKS.push({ x, z });
   const PLANTS = [[3, 0.8], [17, 0.8], [0.9, 14.9]], COUCH = [[18.9, 11.6], [18.9, 12.5], [18.9, 13.4]], DOOR = { x: 0.7, z: 12 };
+  const LINE = [10, 8.8, 11.2];   // in front of your desk: whoever wants you comes and waits here, three at most
   const solids = [];   // [x0, z0, x1, z1]: what you can't walk through
   const solid = (x, z, w, d) => solids.push([x, z, x + w, z + d]);
   const walls = [];
@@ -189,6 +190,7 @@
   const SEATS = 'plFloor.seats'; let seats = {}; try { seats = JSON.parse(localStorage.getItem(SEATS) || '{}') || {}; } catch (e) { /* private mode */ }
   const stateOf = p => S.needs.some(n => n.sid === p.sid) || p.s.status === 'waiting' ? 'need' : S.asks.some(a => a.sid === p.sid) ? 'asks' : p.s.status === 'busy' ? 'busy' : p.s.status === 'shell' ? 'shell' : 'idle';
   function spotFor(p) {
+    if (p.line >= 0) return { x: LINE[p.line], z: 11.95, yaw: 0, y: 0, stand: true };
     if (p.couch >= 0) return { x: COUCH[p.couch][0], z: COUCH[p.couch][1], yaw: -Math.PI / 2, y: 0.16 };
     if (p.desk >= 0) return { x: DESKS[p.desk].x, z: DESKS[p.desk].z - 0.68, yaw: 0, y: 0 };
     return { x: 16.6 - (fnv(p.sid) % 5) * 0.8, z: 10.9, yaw: Math.PI, y: 0, stand: true };
@@ -198,10 +200,10 @@
     const here = new Set(S.sessions.map(s => s.sid));
     for (const s of S.sessions) {
       let p = people.get(s.sid);
-      if (!p) { people.set(s.sid, p = { sid: s.sid, desk: -1, couch: -1, x: DOOR.x, z: DOOR.z, y: 0, yaw: Math.PI / 2, path: [], meshes: {}, step: 0, words: null }); p.fresh = first; }
+      if (!p) { people.set(s.sid, p = { sid: s.sid, desk: -1, couch: -1, line: -1, x: DOOR.x, z: DOOR.z, y: 0, yaw: Math.PI / 2, path: [], meshes: {}, step: 0, words: null }); p.fresh = first; }
       p.s = s; p.leaving = false;
       const shirt = shirts.get(baseName(s.label)); if (shirt !== p.shirt) { p.shirt = shirt; for (const m of Object.values(p.meshes)) world.drop(m); p.meshes = {}; }
-      const rest = s.status === 'idle' && now() - (s.updatedAt || now()) > 7200000 && stateOf(p) === 'idle', was = p.couch + ':' + p.desk;
+      const rest = s.status === 'idle' && now() - (s.updatedAt || now()) > 7200000 && stateOf(p) === 'idle', was = p.line + ':' + p.couch + ':' + p.desk;
       const others = [...people.values()].filter(o => o !== p && !o.leaving);
       if (!rest) p.couch = -1; else if (p.couch < 0) p.couch = [0, 1, 2].find(i => !others.some(o => o.couch === i)) ?? -1;
       if (p.couch >= 0) p.desk = -1;
@@ -210,17 +212,19 @@
         p.desk = free(seats[s.sid]) ? seats[s.sid] : [4, 5, 6, 7, 8, 9, 10, 11, 0, 1, 2, 3].find(free) ?? -1;
         if (p.desk >= 0) { seats[s.sid] = p.desk; try { localStorage.setItem(SEATS, JSON.stringify(seats)); } catch (e) { /* fine */ } }
       }
-      if (was !== p.couch + ':' + p.desk || p.fresh) go(p, spotFor(p), p.fresh || CALM);
+      const wants = ['need', 'asks'].includes(stateOf(p));
+      if (!wants) p.line = -1; else if (p.line < 0) p.line = [0, 1, 2].find(i => !others.some(o => o.line === i)) ?? -1;
+      if (was !== p.line + ':' + p.couch + ':' + p.desk || p.fresh) go(p, spotFor(p), p.fresh || CALM);
       p.fresh = false;
     }
     for (const p of people.values()) if (!here.has(p.sid) && !p.leaving) { p.leaving = true; delete seats[p.sid]; if (CALM) people.delete(p.sid); else go(p, { x: DOOR.x - 0.4, z: DOOR.z, yaw: -Math.PI / 2, y: 0, stand: true, out: true }); }
   }
   /** Along the aisles: out of the row, down the west or east side of it, and in again. */
   function go(p, to, atOnce) {
-    p.goal = to;
+    p.goal = to; p.face = to.yaw; if (!to.visit) p.errand = null;
     if (atOnce) { Object.assign(p, { x: to.x, z: to.z, y: to.y || 0, yaw: to.yaw, path: [], sits: !to.stand }); return; }
-    const lane = z => z < 2 ? 2 : z < 5 ? 2.05 : z < 8.2 ? 5.15 : z < 11 ? 8.25 : 11.2, a = p.sits && p.desk !== undefined ? lane(p.z) : p.z, b = to.stand ? to.z : to.x > 18 ? to.z : lane(to.z);
-    const side = (p.x + to.x) / 2 < 10 ? 3.4 : 17;
+    const lane = z => z < 2 ? 2 : z < 5 ? 2.05 : z < 8.2 ? 5.15 : z < 11 ? 8.25 : 11.2, a = p.sits && p.desk !== undefined ? lane(p.z) : p.z, b = to.stand && !to.visit ? to.z : to.x > 18 ? to.z : lane(to.z);
+    const side = (p.x + to.x) / 2 < 10 ? 3.4 : 16.7;
     p.path = [[p.x, a], ...(Math.abs(a - b) > 0.6 ? [[side, a], [side, b]] : []), [to.x > 18 ? 18.2 : to.x, b], [to.x, to.z]]; p.sits = false; p.y = 0;
   }
   function walkPeople(dt) {
@@ -231,14 +235,15 @@
         if (d < 0.02) { p.path.shift(); continue; }
         const k = Math.min(1, left / d); p.x += dx * k; p.z += dz * k; p.step += d * k; left -= d * k; p.yaw = Math.atan2(dx, dz);
       }
-      if (!p.path.length && !p.sits && p.goal) { if (p.goal.out) { for (const m of Object.values(p.meshes)) world.drop(m); people.delete(p.sid); continue; } p.x = p.goal.x; p.z = p.goal.z; p.y = p.goal.y || 0; p.yaw = p.goal.yaw; p.sits = !p.goal.stand; if (!p.sits) p.goal = null; }
+      if (!p.path.length && !p.sits && p.goal) { if (p.goal.out) { for (const m of Object.values(p.meshes)) world.drop(m); people.delete(p.sid); continue; } p.x = p.goal.x; p.z = p.goal.z; p.y = p.goal.y || 0; p.yaw = p.goal.yaw; p.sits = !p.goal.stand; if (!p.sits) p.goal = null; if (p.errand) arrive(p); }
+      if (p.errand && p.errand.until && now() > p.errand.until) go(p, spotFor(p));
       // somebody who wants you, or whom you stand next to, turns to you
-      if (!p.path.length) { const d = Math.hypot(you.x - p.x, you.z - p.z), want = d < 2.6 && playing ? Math.atan2(you.x - p.x, you.z - p.z) : (p.goal || spotFor(p)).yaw; let t = want - p.yaw; t = Math.atan2(Math.sin(t), Math.cos(t)); p.yaw += t * Math.min(1, dt * 6); }
+      if (!p.path.length) { const d = Math.hypot(you.x - p.x, you.z - p.z), want = d < 2.6 && playing ? Math.atan2(you.x - p.x, you.z - p.z) : p.guest && p.guest.until > now() ? Math.atan2(p.guest.p.x - p.x, p.guest.p.z - p.z) : p.face ?? spotFor(p).yaw; let t = want - p.yaw; t = Math.atan2(Math.sin(t), Math.cos(t)); p.yaw += t * Math.min(1, dt * 6); }
     }
   }
   function poseOf(p, t) {
     if (p.path.length) return Math.floor(p.step * 3) % 2 ? 'walk1' : 'walk2';
-    if (!p.sits) return 'stand';
+    if (!p.sits) return p.line >= 0 && (CALM || (t + p.line) % 3 < 1.2) ? 'hail' : 'stand';
     const st = stateOf(p), close = Math.hypot(you.x - p.x, you.z - p.z) < 2.6;
     if (p.five > now()) return 'raise';
     if (st === 'need' || st === 'asks') return CALM || t % 2.4 < 1.5 ? 'raise' : 'sit';
@@ -249,11 +254,18 @@
   // ------------------------------------------------------------------ what happens in the room
   function happen(ev) {
     const from = ev.from && people.get(ev.from.sid);
-    if (ev.kind === 'peer' && from) for (const t of ev.to || []) { const b = people.get(t.sid); if (b && b !== from) planes.push({ a: from, b, t: now() }); }
-    if (from && ev.kind === 'peer') words(from, clip(ev.text, 90));
+    if (ev.kind === 'peer' && from) for (const t of ev.to || []) { const b = people.get(t.sid); if (b && b !== from && !visit(from, b, clip(ev.text, 90))) { planes.push({ a: from, b, t: now() }); words(from, clip(ev.text, 90)); } }
     if (from && ev.kind === 'post' && ev.type === 'checkin') { words(from, clip(ev.text, 110)); if (/^done\b/i.test(ev.text || '')) { confetti(from.x, 1.8, from.z); full().then(dress).catch(() => {}); } }
     if (from && ev.kind === 'reply' && (ev.text || '').trim()) words(from, clip(ev.text, 160), 12000);
   }
+  /** A message from one to another: walk over, say it, listen, walk back. Whoever can't get up throws a paper plane. */
+  function visit(a, b, text) {
+    if (CALM || a.errand || a.path.length || a.line >= 0 || a.couch >= 0 || b.desk < 0 || a.leaving || b.leaving || !b.sits || (b.guest && b.guest.until > now() - 500)) return false;
+    a.errand = { b, text, until: 0 }; b.guest = { p: a, until: now() + 30000 };
+    go(a, { x: DESKS[b.desk].x + 1.2, z: DESKS[b.desk].z - 0.6, yaw: -Math.PI / 2, y: 0, stand: true, visit: true });
+    return true;
+  }
+  function arrive(p) { const e = p.errand; words(p, e.text, 5000); e.until = now() + 5200; e.b.guest = { p, until: e.until }; }
   const words = (p, text, ms = 7000) => { p.words = { text, until: now() + ms }; };
   function confetti(x, y, z, colours = ['#ff4d6d', '#ffd23f', '#4dff7a', '#4db8ff', '#c77dff'], n = 36, v = 2.2) { if (CALM) return; for (let i = 0; i < n; i++) bits.push({ x, y, z, vx: (Math.random() - 0.5) * v, vy: 1 + Math.random() * v, vz: (Math.random() - 0.5) * v, c: colours[i % colours.length], t: now() + 1600 }); }
   let dressed = '';
@@ -500,7 +512,7 @@
       if (!t) { t = el('div', 'tag'); t.append(el('i'), el('span'), el('small')); $('tags').append(t); tags.set(p.sid, t); }
       t.hidden = false; const cls = 'tag ' + st + (d > 5.5 ? ' far' : ''); if (t.className !== cls) t.className = cls;
       if (t.children[1].textContent !== p.s.label) t.children[1].textContent = p.s.label;
-      const extra = w || (st === 'asks' && d < 5.5 ? 'wants to ask you something' : st === 'need' && d < 5.5 ? 'needs you' : ''); if (t.children[2].textContent !== extra) t.children[2].textContent = extra; t.children[2].hidden = !extra;
+      const extra = w || (p.line >= 0 && d > 4 ? 'waits at your desk' : st === 'asks' && d < 5.5 ? 'wants to ask you something' : st === 'need' && d < 5.5 ? 'needs you' : ''); if (t.children[2].textContent !== extra) t.children[2].textContent = extra; t.children[2].hidden = !extra;
       near.push([d, t, at]);
     }
     for (const [id, t] of tags) if (!people.has(id)) { t.remove(); tags.delete(id); }
@@ -549,6 +561,10 @@
     world.begin({ x: you.x, y: eyeY(), z: you.z, yaw: you.yaw, pitch: you.pitch }, innerWidth < innerHeight ? 1.45 : 1.15, amb, lights, [0.08, 0.07, 0.06]);
     for (const k of ['room', 'sky', 'leaves', 'goods', 'stuff']) world.draw(M[k]);
     for (const p of people.values()) { const pose = poseOf(p, t); world.draw(p.meshes[pose] || (p.meshes[pose] = world.mesh(person(p.sid, p.shirt || '#455a64', pose))), place(p.x, (p.y || 0) + (pose === 'sleep' && !CALM ? Math.sin(t * 1.3 + p.x) * 0.008 : 0), p.z, p.yaw)); }
+    for (const p of people.values()) if (p.desk >= 0 && !p.leaving) (p.s.helpers || []).slice(0, 3).forEach((h, i) => {
+      const k = 'helper' + i; if (!M[k]) set(k, person('helper' + i * 7, ['#8c92a8', '#a88c92', '#92a88c'][i], 'stand')); const d = DESKS[p.desk];
+      world.draw(M[k], place(d.x + 1.15 + (i % 2) * 0.45, CALM ? 0 : Math.abs(Math.sin(t * 3 + i)) * 0.015, d.z - 0.75 + i * 0.28, -1.2, 0.62));
+    });
     if (!cat.held) world.draw(cat.to ? M.cat : M.catsit, place(cat.x, cat.to && !CALM ? Math.abs(Math.sin(t * 9)) * 0.02 : 0, cat.z, cat.yaw));
     if (S.game && (S.game.owned || []).includes('kitten')) { const p = S.game.star && people.get(S.game.star.sid), d = p && p.desk >= 0 ? DESKS[p.desk] : null; world.draw(M.kitten, d ? place(d.x - 0.56, 1.25, d.z + 0.02, 0, 0.8) : place(18.9, 0.42, 11.6, -1.2)); }
     if (S.game && (S.game.owned || []).includes('vacuum') && M.mug) { const u = CALM ? 0.3 : (t * 0.06) % 2, x = 4 + (u < 1 ? u : 2 - u) * 12.5; if (!M.vac) set('vac', new Boxes().b(-0.2, 0.02, -0.2, 0.4, 0.09, 0.4, '#c8c8d2').b(-0.05, 0.11, -0.05, 0.1, 0.03, 0.1, '#4dff7a', 0, 1)); world.draw(M.vac, place(x, 0, 11.1)); }
@@ -559,6 +575,6 @@
 
   fetch('/api/config').then(r => r.json()).then(c => { S.owner = c.owner || 'boss'; if (c.owner) document.querySelector('#start b').textContent = 'Good to see you, ' + c.owner + '.'; }).catch(() => {});
   // Test hooks, and handy in the console.
-  window.floor = { S, you, people, begin, use, drop, things, hide, holding: () => hold, target: () => target && target.text, stand(x, z, yaw = 0, pitch = 0) { Object.assign(you, { x, z, yaw, pitch }); }, face(x, y, z) { you.yaw = Math.atan2(x - you.x, -(z - you.z)); you.pitch = Math.atan2(y - 1.62, Math.hypot(x - you.x, z - you.z)); }, blocked };
+  window.floor = { S, you, people, happen, begin, use, drop, things, hide, holding: () => hold, target: () => target && target.text, stand(x, z, yaw = 0, pitch = 0) { Object.assign(you, { x, z, yaw, pitch }); }, face(x, y, z) { you.yaw = Math.atan2(x - you.x, -(z - you.z)); you.pitch = Math.atan2(y - 1.62, Math.hypot(x - you.x, z - you.z)); }, blocked };
   poll(); requestAnimationFrame(frame);
 })();
