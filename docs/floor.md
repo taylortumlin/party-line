@@ -17,6 +17,7 @@ http://127.0.0.1:8796/floor.html, or *Walk in* (**W**) in the flat office; the M
 
 - **Whoever wants you comes to your desk** and waits in front of it, three at most; the others put a hand up at their own desk, where a lamp glows. It is a question, or a prompt in that session's own window. The arrow at the top says where they are. As everywhere, a prompt can only be answered in its own window, and a *Yes* counts for ordinary work.
 - **Jobs** hang on the board in the west ([PARTY_LINE_JOBS](play.md#the-job-board)). Take one down, carry the folder to somebody and put it on the desk. You see the words before they go out.
+- **What you handed out** hangs on the green board beside it, one card for each job: who has it, whether it was read, and whether it is finished. The lamp on the card is green while they are at work, red when they wait for you, blue when they reported back or stopped, orange when they have left. Use a card to read what they said last, ask how far they are, or look at their screen. *Take it back…* tells them to stop and puts the folder in your hands again; when somebody has left with the job half done, just take the folder, and the next one hears what the first one said last. The folder also lies on their desk until the job is finished. To follow any other message, tick *Follow it* when you write it. See [play.md](play.md#what-you-handed-out).
 - **Finished work** lies as a green folder on the desk of whoever did it, or in your tray when that person has left. Read it, carry it to your desk, stamp it.
 - **Look over somebody's shoulder:** walk behind a desk and use the screen (or *Look at the screen* while you talk). You see their last steps in words, an ✗ where one ended with an error, and what they said last, and it keeps up while you look. They don't notice and work on.
 - **The tally** on the wall beside the job board counts what got finished today; use it for the list.
@@ -34,7 +35,7 @@ When something is down, its slot and the room turn red, and your round leads you
 
 ## Your round
 
-*Start your round* leads you from one thing to the next with the arrow at the top: whoever wants a word, then what is down in the server room, then finished folders, then the plants. Then it is over and says so. *Just walk in* leaves you alone. When half an hour or more has passed, the first window also says what got finished since you were last here.
+*Start your round* leads you from one thing to the next with the arrow at the top: whoever wants a word, then what is down in the server room, then cards on the green board that need a look (somebody stopped, left or finished), then finished folders, then the plants. Then it is over and says so. *Just walk in* leaves you alone. When half an hour or more has passed, the first window also says what got finished since you were last here.
 
 People look the same here and in the flat office. They walk in through the door, type while they work (the colour of the screen says at what), sleep when they have been idle for long, and move to the couch after two hours. When one writes to another, they get up, walk over and say it; if they can't, the message flies across the room as a paper plane. A session's running subagents stand beside its desk, three at most, smaller than the rest.
 

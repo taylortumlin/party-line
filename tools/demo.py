@@ -50,6 +50,7 @@ import game  # noqa: E402  (what the shop sells)
 
 LIVE_PORT = 8796
 MARK_RE = re.compile(r"\[Party Line #([a-z0-9]{10})\]")
+JOB_RE = re.compile(r"Please take on ([A-Z]+-\d+)")
 CHROMES = (
     "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
     "/Applications/Chromium.app/Contents/MacOS/Chromium",
@@ -284,7 +285,7 @@ class Demo:
             (pg, 15, {"type": "claim", "id": claim_id, "text": "dry-run of pg_upgrade on staging", "system": "staging-db",
                       "minutes": 90, "until": until}),
             (by["Flaky test hunt"], 12, {"type": "checkin", "text": "The flake is a race with the mocked clock in test_checkout_timeout. Trying a fixed clock."}),
-            (by["Docs site refresh"], 14, {"type": "checkin", "text": "done: all 31 broken links are fixed, and search finds the reference pages"}),
+            (by["Docs site refresh"], 14, {"type": "checkin", "text": "done: DOCS-9, all 31 broken links are fixed, and search finds the reference pages"}),
             (by["API rate limiter"], 50, {"type": "checkin", "text": "done: limits per key work on staging, 200 requests a minute by default"}),
             (by["API rate limiter"], 70, {"type": "checkin", "text": "done: the gateway reads its limits from one file now"}),
             (by["Release notes"], 8, {"type": "say", "text": "Drafting the v2.4 notes from merged PRs. Tell me if your change needs a callout."}),
@@ -298,11 +299,24 @@ class Demo:
                         "sid": pg["sid"], "label": pg["name"], "why": "dry-run of pg_upgrade on staging",
                         "ts": t - 15 * 60000, "until": until}], fh)
 
+        # What the owner handed out earlier, for the wall: one finished, one under way, one waiting, one without anybody.
+        def errand(who, ago, job, title, read=True, said=None):
+            sid, name = (who["sid"], who["name"]) if isinstance(who, dict) else (str(uuid.uuid4()), who)
+            ts = t - ago * 60000
+            return {"id": uuid.uuid4().hex[:10], "kind": "job" if job else "word", "title": title, "job": job, "ts": ts, "sids": [sid],
+                    "text": "Please take on %s: %s" % (job, title) if job else title, "labels": {sid: name},
+                    "read": {sid: ts + 60000} if read else {}, "said": {"ts": ts + 1500000, "text": said} if said else None, "done": None}
+        errands = [errand("Image resizer", 95, "SHOP-4", "Product photos load slowly on phones",
+                          said="Half done: new photos are small now. The 1,200 old ones still need a run of resize_all.py."),
+                   errand(by["Docs site refresh"], 38, "DOCS-9", "Fix the broken links"),
+                   errand(by["Onboarding emails"], 27, "", "Write the welcome email first, the other two can wait"),
+                   errand(by["API rate limiter"], 12, "API-28", "Limits per key instead of per address")]
+
         # A few coins to try the shop with, and a job board.
         with open(os.path.join(self.data, "game.json"), "w") as fh:
             bought = game.PRICE if self.args.rich else ["rug"]
             json.dump({"v": 1, "bonus": 6000 if self.args.rich else 1700, "bought": {k: t for k in bought},
-                       "watered": t if self.args.rich else t - 45 * 3600000}, fh)
+                       "watered": t if self.args.rich else t - 45 * 3600000, "errands": errands}, fh)
         self.jobs = os.path.join(self.root, "jobs")
         with open(self.jobs, "w") as fh:
             fh.write("#!/bin/sh\ncat <<'JOBS'\n%s\nJOBS\n" % json.dumps(DEMO_JOBS))
@@ -434,9 +448,26 @@ class Demo:
         self.write_registry(p, "busy", now_ms())
         time.sleep(3)
         self.write_line(p, self.assistant(p, now_ms(), [{"type": "text", "text": CANNED % p["name"]}]))
+        job = JOB_RE.search(payload)
+        if job:            # a job from the board: a little work, and then it is finished
+            for name, inp in (("Grep", {"pattern": "key"}), ("Edit", {"file_path": "src/keys.py"})):
+                time.sleep(2.5)
+                tu = self.tool_use(name, inp)
+                self.write_line(p, self.assistant(p, now_ms(), [tu], "tool_use"))
+                self.write_line(p, self.tool_result(p, now_ms(), tu["id"]))
+            self.check_in(p, "done: %s, as far as a pretend session can finish anything" % job.group(1))
         time.sleep(1)
         # Back to what it was doing. A waiting session keeps its place in the queue.
         self.write_registry(p, p["status"], p["changed"] if p["status"] == "waiting" else now_ms())
+
+    def check_in(self, p, text):
+        """What `party-line checkin` does, for a pretend session."""
+        with open(os.path.join(self.data, "agent.token")) as fh:
+            token = fh.read().strip()
+        req = urllib.request.Request("http://127.0.0.1:%d/api/agent" % self.args.port, method="POST",
+                                     data=json.dumps({"op": "checkin", "session": p["sid"], "text": text}).encode(),
+                                     headers={"Content-Type": "application/json", "X-Party-Agent": token})
+        urllib.request.urlopen(req, timeout=5).close()
 
     # ------------------------------------------------------------------ running
 

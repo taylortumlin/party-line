@@ -19,6 +19,10 @@ DONE_RE = re.compile(r"done\b[\s:.,!-]*", re.I)
 PAY_DONE, PAY_HELP, PAY_TALK, PAY_STAMP, PAY_LIGHT = 10, 10, 5, 2, 10
 PILE_DAYS, PILE_MAX = 2, 12          # the pile is always small enough to finish
 KEEP_STAMPS = 1000
+ERRAND_KEEP, ERRAND_DAYS = 24, 14    # what the owner handed out: this many cards, and none for longer than this
+ERRAND_KINDS = ("job", "look", "meet", "word")
+ERRAND_KEYS = {"id", "kind", "title", "job", "text", "ts", "sids", "labels", "read", "said", "done"}
+SETTLE_S = 15                        # so long after reading, a session that looks idle may only be starting
 MEETING_S, MEETING_MAX = 12 * 3600, 6
 SID_RE = re.compile(r"[0-9a-f-]{36}")
 DRY_AFTER_S = 40 * 3600
@@ -65,7 +69,7 @@ class Game:
 
     # ---- the owner's own moves
     def load(self):
-        blank = {"v": 1, "bought": {}, "stamped": [], "stamps": 0, "bonus": 0, "watered": 0, "closed": {}, "hushed": [], "meeting": {}}
+        blank = {"v": 1, "bought": {}, "stamped": [], "stamps": 0, "bonus": 0, "watered": 0, "closed": {}, "hushed": [], "meeting": {}, "errands": []}
         try:
             with open(self.path, encoding="utf-8") as fh:
                 got = json.load(fh)
@@ -81,6 +85,7 @@ class Game:
             if type(got.get(k) if isinstance(got, dict) else None) is type(v):
                 blank[k] = got[k]
         blank["bought"] = {k: v for k, v in blank["bought"].items() if k in PRICE}
+        blank["errands"] = [e for e in blank["errands"] if isinstance(e, dict) and set(e) >= ERRAND_KEYS and e["sids"]]
         return blank
 
     def save(self):
@@ -202,6 +207,79 @@ class Game:
         self.mine["meeting"] = {"topic": topic, "sids": sids, "ts": now}
         return "They are on their way."
 
+    # ---- what the owner handed out, and how far it is
+    def hand_out(self, mid, what, text, people, live):
+        """The owner gave a job, an errand or a meeting to these people ({sid: label}, the first one leads) with
+        message `mid`. what: {"kind", "title", "job", "again" (the card it was on before)} from the page. False if there
+        is nothing to follow."""
+        title = " ".join(str(what.get("title") or "").split())[:200]
+        job = " ".join(str(what.get("job") or "").split())[:40]
+        kind = what.get("kind") if what.get("kind") in ERRAND_KINDS else "word"
+        if not title or not people:
+            return False
+        with self.lock:
+            # The same job handed on: the old card goes, unless somebody who is still here has it, too.
+            keep = [e for e in self.mine["errands"]
+                    if e["id"] != what.get("again") and not (job and e["job"] == job and (set(e["sids"]) == set(people) or not set(e["sids"]) & set(live)))]
+            keep.append({"id": mid, "kind": kind, "title": title, "job": job, "text": text[:4000], "ts": int(self.clock() * 1000),
+                         "sids": list(people), "labels": dict(people), "read": {}, "said": None, "done": None})
+            if len(keep) > ERRAND_KEEP:          # finished ones make room first, then the oldest
+                keep.remove(next((e for e in keep if e["done"]), keep[0]))
+            self.mine["errands"] = keep
+            self.save()
+        return True
+
+    def errands(self, live, waits, mail, said, listed):
+        """Every card on the wall, oldest first. live: {sid: session}, waits: sids that wait for the owner, mail(id): {sid:
+        message status}, said(sid): {"ts", "text"} or None, listed: {job id: state} from the jobs command.
+
+        A job is finished when somebody's "done:" check-in names it, or when the project list says so. A session that
+        merely stopped is only "back": what it said last stands on the card, and the owner decides."""
+        with self.lock:
+            now, day, out, keep, was = int(self.clock() * 1000), 86400000, [], [], json.dumps(self.mine["errands"])
+            for e in self.mine["errands"]:
+                if now - e["ts"] > ERRAND_DAYS * day or (e["done"] and now - e["done"]["ts"] > PILE_DAYS * day):
+                    continue
+                keep.append(e)
+                post, lead = mail(e["id"]), e["sids"][0]
+                for s in e["sids"]:
+                    if s not in e["read"] and post.get(s) in ("read", "replied"):
+                        e["read"][s] = now
+                if e["job"] and not e["done"]:
+                    names = re.compile(r"(?<![\w-])%s(?![\w-])" % re.escape(e["job"]), re.I)
+                    c = min((c for c in self.done.values() if c["ts"] >= e["ts"] and names.search(c["text"])), key=lambda c: c["ts"], default=None)
+                    if c:
+                        e["done"] = {"ts": c["ts"], "text": c["text"][:900], "sid": c["sid"], "label": c["label"], "post": c["id"]}
+                    elif listed.get(e["job"]) == "done":
+                        e["done"] = {"ts": now, "text": "", "sid": None, "label": "", "post": None}
+                who = [{"sid": s, "label": (live.get(s) or {}).get("label") or e["labels"].get(s) or "", "state": self.how(e, s, live, waits, post, now)}
+                       for s in e["sids"]]
+                if who[0]["state"] == "back" and not e["done"]:
+                    last = said(lead)
+                    if last and last["ts"] >= e["ts"]:
+                        e["said"] = {"ts": last["ts"], "text": last["text"][:900]}
+                state = "done" if e["done"] else next(s for s in ("waits", "works", "desk", "back", "left", "failed") if any(w["state"] == s for w in who))
+                out.append({"id": e["id"], "kind": e["kind"], "title": e["title"], "job": e["job"], "text": e["text"], "ts": e["ts"], "who": who,
+                            "state": state, "read": min(e["read"].values()) if e["read"] else None, "said": e["said"], "done": e["done"],
+                            "started": listed.get(e["job"]) == "doing" if e["job"] else False})
+            self.mine["errands"] = keep
+            if json.dumps(keep) != was:
+                self.save()
+            return out
+
+    @staticmethod
+    def how(e, sid, live, waits, post, now):
+        """One person and one errand: failed, left, waits (for the owner), desk (not read yet), works or back (has stopped)."""
+        if post.get(sid) == "failed":
+            return "failed"
+        if sid not in live:
+            return "left"
+        if sid in waits:
+            return "waits"
+        if sid not in e["read"]:
+            return "desk"
+        return "works" if live[sid]["status"] in ("busy", "shell") or now - e["read"][sid] < SETTLE_S * 1000 else "back"
+
     # ---- moves
     def play(self, op, arg, waiting):
         """One move of the owner's: (ok, words for the screen)."""
@@ -222,6 +300,7 @@ class Game:
                     return False, "That one is already off the pile."
                 m["stamped"] = (m["stamped"] + [arg])[-KEEP_STAMPS:]
                 m["stamps"] += 1
+                m["errands"] = [e for e in m["errands"] if not (e["done"] and e["done"]["post"] == arg)]   # seen: its card comes off the wall
                 said = "Seen. +%d" % PAY_STAMP
             elif op == "water":
                 if day_of(m["watered"]) == day_of(now):
@@ -231,6 +310,12 @@ class Game:
             elif op == "hush":
                 m["hushed"] = (m["hushed"] + [arg])[-200:]
                 said = "Put aside. It rings again when it asks something new."
+            elif op == "down":
+                left = [e for e in m["errands"] if e["id"] != arg]
+                if len(left) == len(m["errands"]):
+                    return False, "That card is already off the wall."
+                m["errands"] = left
+                said = "Off the wall."
             elif op == "meet":
                 said = self.call_meeting(arg, now)
                 if not said:

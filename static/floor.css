@@ -50,3 +50,7 @@ html,body{height:100%;margin:0;overflow:hidden;background:#14110d;color:#000;fon
 .box ol.scr li.on::before{content:'▸';color:#4dff7a}.box ol.scr li.on span::after{content:' ▌';color:#4dff7a;animation:cur 1s steps(2) infinite}@keyframes cur{50%{opacity:0}}
 @media (prefers-reduced-motion:reduce){.box ol.scr li.on span::after{animation:none}}
 .box ol.scr+.paper{max-height:17vh}
+/* a card from the wall of things handed out */
+.box .errand{display:flex;flex-direction:column;gap:9px}.box .errand .paper{max-height:22vh}.box .errand .paper .m{margin-bottom:3px}
+.box ol.way li{padding:3px 9px;border:0;color:#666}.box ol.way li.on{color:#000}.box ol.way li.on b{color:#1f8a3c}
+.box .keep{cursor:pointer}.box .keep input{width:auto;margin:0 3px 0 0;padding:0;box-shadow:none;vertical-align:-2px}

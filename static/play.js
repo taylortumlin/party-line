@@ -91,7 +91,8 @@
       lamp(G.lights.water, '🪴', 'Plants', G.lights.water ? 'Watered' : G.dry ? 'Thirsty!' : 'Need water', () => water(note)));
     const more = el('div', 'gmore'), jobs = full && full.jobs && full.jobs.on ? full.jobs.list.length : 0;
     more.append(btn('🛒 Shop', '', () => K.open('shop')));
-    if (full && full.jobs && full.jobs.on) more.append(btn('📌 Jobs' + (jobs ? ' (' + jobs + ')' : ''), '', () => K.open('jobs')));
+    const given = (G.errands || []).length;
+    if ((full && full.jobs && full.jobs.on) || given) more.append(btn('📌 Jobs' + (jobs ? ' (' + jobs + ')' : '') + (given ? ', ' + given + ' handed out' : ''), '', () => K.open('jobs')));
     const lit = Object.values(G.lights).filter(Boolean).length;
     if (G.closed) more.append(el('span', 'grow m', 'Day closed with ' + G.closed.lights + ' of 3 lamps. See you tomorrow.'));
     else more.append(el('span', 'grow'), btn('🔔 Close the day: +' + lit * 10, 'go', () => closeDay(note)));
@@ -263,8 +264,9 @@
     box.textContent = '';
     const J = full.jobs;
     if (d.job) return hand(d, box);
+    out(d, box);
     const yours = J.list.filter(j => j.state === 'yours'), open = J.list.filter(j => j.state !== 'yours');
-    if (!J.ok) box.appendChild(el('div', 'note err', J.at ? 'The list does not answer right now' + (J.list.length ? '. This is the last one.' : '.') : 'Still reading the list.'));
+    if (J.on && !J.ok) box.appendChild(el('div', 'note err', J.at ? 'The list does not answer right now' + (J.list.length ? '. This is the last one.' : '.') : 'Still reading the list.'));
     const part = (name, list, fn) => {
       if (!list.length) return;
       box.appendChild(el('b', '', name));
@@ -281,10 +283,28 @@
     part('Ready to hand out', open, j => { d.job = j; jobs(d, box); });
     if (!J.list.length && J.ok) box.append(el('div', 'big', '📌 Nothing on the board.'));
   }
+  /** What you handed out, and how far it is: the wall of the walk-in office, as a list. A click opens whoever has it. */
+  const LAMP = { desk: '⚪', works: '🟢', waits: '🔴', back: '🔵', left: '🟠', failed: '🟠', done: '✅' };
+  function out(d, box) {
+    const l = ((G && G.errands) || []).slice().reverse(); if (!l.length) return;
+    box.appendChild(el('b', '', 'Handed out'));
+    const ol = el('ol', 'hits in jobs'), note = el('div', 'note');
+    for (const e of l) {
+      const w = e.who.find(q => workers.has(q.sid)), b = el(w ? 'button' : 'div', 'res'), hd = el('div', 'hd'), said = e.done ? e.done.text : ['back', 'left'].includes(e.state) && e.said ? e.said.text : '';
+      hd.append(el('b', '', LAMP[e.state] + ' ' + (e.job ? e.job + ' ' : '')), el('span', 'm', e.who.map(q => q.label).join(', ') + ': ' + RULES.errand(e) + ', ' + K.ago(e.ts)));
+      b.append(hd, el('div', 'tx', e.title)); if (said) b.append(el('div', 'm', '“' + said.replace(/\s+/g, ' ').slice(0, 220) + (said.length > 220 ? '…' : '') + '”'));
+      if (w) { b.type = 'button'; b.addEventListener('click', () => K.openWorker(w.sid)); }
+      const li = el('li', 'outli'), x = btn('Take down', '', async () => { try { await play('down', e.id); if (S.dlg === d) jobs(d, box); } catch (err) { say(note, 'That did not work: ' + err.message, true); } });
+      x.title = 'Only the card goes. Nobody hears of it.'; li.append(b, x); ol.appendChild(li);
+    }
+    box.append(ol, note);
+  }
   function hand(d, box) {
     const j = d.job;
     box.append(el('b', '', j.id + ': ' + j.title));
     if (j.why) box.append(el('div', 'ck', j.why));
+    const has = ((G && G.errands) || []).filter(e => e.job === j.id && e.state !== 'done').flatMap(e => e.who).filter(w => workers.has(w.sid));
+    if (has.length) box.append(el('div', 'note err', has.map(w => w.label).join(' and ') + (has.length > 1 ? ' have' : ' has') + ' this one already.'));
     box.append(el('div', 'm', 'Who takes it? You see the message before it goes out.'));
     const ol = el('ol', 'hits in jobs'), rank = s => ({ idle: 0, shell: 1, busy: 2, waiting: 3 }[s.status]);
     for (const s of K.sendable().slice().sort((a, b) => rank(a) - rank(b))) {
@@ -292,7 +312,7 @@
       const r = G.ranks[s.sid], hd = el('div', 'hd');
       hd.append(K.avatar(s.label, s.sid), document.createTextNode(' '), K.whoSpan(s.label), el('span', 'm', ' ' + K.statusWord(workers.get(s.sid) || s).toLowerCase() + (r && r.stars ? ', ' + '★'.repeat(r.stars) : '')));
       b.append(hd, el('div', 'tx', (s.checkin && s.checkin.text) || 'Has not said what it does.'));
-      b.addEventListener('click', () => K.draft(s.sid, RULES.handOver(j)));
+      b.addEventListener('click', () => K.draft(s.sid, RULES.handOver(j), { kind: 'job', title: j.title, job: j.id }));
       const li = el('li'); li.appendChild(b); ol.appendChild(li);
     }
     if (!ol.children.length) ol.appendChild(el('li', 'm', 'Nobody takes messages right now.'));

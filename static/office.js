@@ -2263,9 +2263,10 @@
     const m = (await r.text()).match(/name="party-token" content="([^"]+)"/);
     if (m) TOKEN = m[1];
   }
-  async function sendTo(pids, text) {
+  const follows = {};   // sid -> what a draft hands over, so that its way can be followed (play.js, "Handed out")
+  async function sendTo(pids, text, follow) {
     for (let attempt = 0; attempt < 2; attempt++) {
-      const r = await fetch('/api/send', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Party-Token': TOKEN }, body: JSON.stringify({ text, targets: pids }) });
+      const r = await fetch('/api/send', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Party-Token': TOKEN }, body: JSON.stringify({ text, targets: pids, follow }) });
       const j = await r.json().catch(() => ({}));
       if (r.status === 403 && /token/.test(j.error || '') && attempt === 0) { await refreshToken(); continue; }   // the server restarted
       if (!r.ok) throw new Error(j.error || 'HTTP ' + r.status);
@@ -2282,7 +2283,9 @@
     if (!targets.length) { dNote.textContent = d.kind === 'compose' ? 'Tick at least one session.' : 'That session has ended.'; return; }
     S.sending = true; dSend.disabled = true; dNote.className = 'note'; dNote.textContent = 'Sending…';
     try {
-      const j = await sendTo(targets.map(t => t.pid), text);
+      const f = d.kind === 'compose' ? null : follows[d.sid];   // still the job, or did other words take its place?
+      const j = await sendTo(targets.map(t => t.pid), text, f && text.includes(f.job || f.title) ? f : undefined);
+      if (f) delete follows[d.sid];
       const rows = j.targets || [], ok = rows.filter(t => t.status !== 'failed'), bad = rows.filter(t => t.status === 'failed');
       if (!ok.length) throw new Error(bad.map(b => (rows.length > 1 ? b.name + ': ' : '') + (b.error || 'not delivered')).join('; ') || j.error || 'not delivered');
       dText.value = ''; grow(); saveDraft(draftKey, '');
@@ -2776,7 +2779,7 @@
     headTop, act: ACT, sendTo, refreshToken, openWorker, sendable, needText, statusWord, showDlg, closeDlg, drawSoon, blinkOn, height: () => H,
     open(kind, more) { S.dlg = Object.assign({ kind }, more); showDlg(); },
     title(text) { $('dlgT').textContent = text; },
-    draft(sid, text) { drafts['w:' + sid] = text; openWorker(sid); },
+    draft(sid, text, follow) { drafts['w:' + sid] = text; if (follow) follows[sid] = follow; else delete follows[sid]; openWorker(sid); },
     onto(c2, fn) { const keep = g; g = c2; try { fn(); } finally { g = keep; } } });
   window.officeKit = KIT;
 

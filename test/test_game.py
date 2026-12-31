@@ -63,6 +63,81 @@ class GameTest(unittest.TestCase):
         self.assertFalse(self.g.play("stamp", "nonsense", 0)[0])
         self.assertEqual(self.g.mine["stamps"], 1)
 
+    # ---- what the owner handed out
+    def wall(self, live=(A,), busy=(), waits=(), mail=None, said=None, listed=None):
+        got = self.g.errands({s: {"label": "now " + s[:1], "status": "busy" if s in busy else "idle"} for s in live}, set(waits),
+                             lambda mid: (mail or {}).get(mid, {}), lambda sid: said, listed or {})
+        return got
+
+    def give(self, mid="m1", job="API-31", sids=(A,), live=(A, B), **more):
+        return self.g.hand_out(mid, dict({"kind": "job", "title": "Old  keys\nstill work", "job": job}, **more), "Please take on it", {s: s[:1] for s in sids}, live)
+
+    def test_a_job_is_followed_from_the_desk_to_the_end(self):
+        self.assertTrue(self.give())
+        e = self.wall()[0]
+        self.assertEqual((e["state"], e["title"], e["read"], e["who"][0]["label"]), ("desk", "Old keys still work", None, "now a"))
+        mail = {"m1": {A: "read"}}
+        self.assertEqual(self.wall(mail=mail)[0]["state"], "works")                  # just read: it may only be starting
+        self.now += 60
+        self.assertEqual(self.wall(busy=[A])[0]["state"], "works")                   # that it was read is kept without the message
+        self.assertEqual(self.wall(waits=[A], busy=[A])[0]["state"], "waits")
+        old = {"ts": int((self.now - 600) * 1000), "text": "about something else"}
+        self.assertEqual((self.wall(said=old)[0]["state"], self.wall(said=old)[0]["said"]), ("back", None))
+        self.wall(said={"ts": int(self.now * 1000), "text": "Half of it is done."})
+        gone = game.Game(self.path, clock=lambda: self.now).errands({}, set(), lambda m: {}, lambda s: None, {})[0]
+        self.assertEqual((gone["state"], gone["said"]["text"], gone["who"][0]["label"]), ("left", "Half of it is done.", "a"))   # after a restart, too
+        self.post(A, "done: API-310, another one")
+        self.post(A, "done: the coffee")
+        self.assertNotEqual(self.wall()[0]["state"], "done")                         # finished something, but not this
+        rec = self.post(B, "Done: api-31, old keys are refused")                     # whoever names it has finished it
+        e = self.wall()[0]
+        self.assertEqual((e["state"], e["done"]["label"], e["done"]["post"]), ("done", "b", rec["id"]))
+        self.assertTrue(self.g.play("stamp", rec["id"], 0)[0])                       # seen: the card comes off the wall
+        self.assertEqual(self.wall(), [])
+
+    def test_a_done_from_before_is_not_this_time(self):
+        self.post(A, "done: API-31", ago=60)
+        self.give()
+        self.assertEqual(self.wall()[0]["state"], "desk")
+        self.assertEqual(self.wall(listed={"API-31": "doing"})[0]["started"], True)
+        self.assertEqual(self.wall(listed={"API-31": "done"})[0]["state"], "done")   # the project list says so
+        self.assertEqual(self.wall()[0]["state"], "done")                            # and it stays that way
+        self.now += 3 * 86400
+        self.assertEqual(self.wall(), [])                                            # finished cards go by themselves
+
+    def test_handed_on_the_old_card_goes(self):
+        self.give()
+        self.give("m2", sids=(B,))
+        self.assertEqual([e["id"] for e in self.wall(live=(A, B))], ["m1", "m2"])    # two have it: both cards stay, so it can be seen
+        self.give("m3", sids=(B,), live=(B,))                                        # A is gone, and B got it again
+        self.assertEqual([e["id"] for e in self.wall(live=(B,))], ["m3"])
+        self.give("m4", job="", sids=(A,))
+        self.give("m5", job="", sids=(B,), again="m4")
+        self.assertEqual([e["id"] for e in self.wall()], ["m3", "m5"])
+        self.assertFalse(self.give("m6", title=" "))
+        self.assertFalse(self.give("m7", sids=()))
+        self.assertEqual(self.g.play("down", "m3", 0), (True, "Off the wall."))
+        self.assertFalse(self.g.play("down", "m3", 0)[0])
+        for i in range(40):
+            self.give("x%d" % i, job="", sids=(A,))
+        self.assertEqual(len(self.wall()), game.ERRAND_KEEP)
+        self.now += 15 * 86400
+        self.assertEqual(self.wall(), [])
+
+    def test_several_people_one_card(self):
+        self.give(sids=(A, B), kind="meet")
+        mail = {"m1": {A: "read", B: "queued"}}
+        self.wall(live=(A, B), mail=mail)
+        self.now += 60
+        self.assertEqual(self.wall(live=(A, B), mail=mail)[0]["state"], "desk")      # one hasn't read it
+        self.assertEqual(self.wall(live=(A, B), busy=(A,), mail=mail)[0]["state"], "works")
+        self.assertEqual(self.wall(live=(A,), mail={"m1": {A: "failed"}})[0]["state"], "left")
+
+    def test_a_damaged_wall_is_left_out(self):
+        with open(self.path, "w") as fh:
+            json.dump({"errands": [{"id": "m1"}, 7, {"id": "m2", "sids": [A]}]}, fh)
+        self.assertEqual(game.Game(self.path, clock=lambda: self.now).mine["errands"], [])
+
     def test_shop(self):
         self.assertFalse(self.g.play("buy", "rug", 0)[0])            # no coins
         for i in range(10):
@@ -173,7 +248,8 @@ class JobsTest(unittest.TestCase):
             {"id": "A-2", "title": "ok", "state": "whatever", "url": "https://x.test/1"}, {"id": "", "title": "no id"}, "text", None]))
         self.assertEqual([(j["id"], len(j["title"]), j["state"], j["url"]) for j in got],
                          [("A-1", 200, "yours", ""), ("A-2", 2, "open", "https://x.test/1")])
-        self.assertEqual(len(server.read_jobs(json.dumps([{"id": i, "title": "x"} for i in range(1, 300)]))), 80)
+        board, track = server.split_jobs(server.read_jobs(json.dumps([{"id": i, "title": "x", "state": "done" if i < 3 else "doing" if i < 5 else "open"} for i in range(1, 300)])))
+        self.assertEqual((len(board), board[0]["id"], track), (80, "5", {"1": "done", "2": "done", "3": "doing", "4": "doing"}))
         for bad in ("{}", "nonsense"):
             self.assertRaises(ValueError, server.read_jobs, bad)
 
@@ -261,6 +337,18 @@ class MovesOverHttpTest(unittest.TestCase):
         got = json.loads(out)
         self.assertEqual((code, got["ok"], got["game"]["lights"]["water"]), (200, True, True))
         self.assertEqual(len(json.loads(self.ask("GET", "/api/game")[1])["shop"]), len(game.SHOP))
+
+    def test_a_message_is_followed_only_when_the_page_asks(self):
+        def sent(status):
+            return {"ok": status != "failed", "id": "0123456789", "targets": [{"sid": A, "name": "worker", "status": status}]}
+        for body, status, want in (({}, "sent", 0), ({"follow": "yes"}, "sent", 0), ({"follow": {"title": "t", "job": "API-31"}}, "failed", 0),
+                                   ({"follow": {"title": "t", "job": "API-31", "kind": "job"}}, "sent", 1)):
+            with mock.patch.object(server, "send_message", lambda pids, text: sent(status)), mock.patch.object(server, "log"):
+                code, out, _ = self.ask("POST", "/api/send", dict({"text": "Please", "targets": [1]}, **body), X_Party_Token=server.TOKEN)
+            self.assertEqual((code, len(server.GAME.mine["errands"])), (200, want), body)
+        e = json.loads(self.ask("GET", "/api/game")[1])["errands"][0]
+        self.assertEqual((e["job"], e["state"], e["who"][0]["label"]), ("API-31", "left", "worker"))    # nobody is live in this test
+        self.assertEqual(json.loads(self.ask("POST", "/api/game", {"op": "down", "arg": e["id"]}, X_Party_Token=server.TOKEN)[1])["game"]["errands"], [])
 
     def test_nobody_may_frame_the_room_unless_named(self):
         self.assertIn("frame-ancestors 'none'", self.ask("GET", "/office.html")[2].getheader("Content-Security-Policy"))

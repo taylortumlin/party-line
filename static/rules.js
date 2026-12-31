@@ -5,17 +5,25 @@
   'use strict';
   const REACH = ' (From the switchboard: this counts for ordinary work. For deleting, money, keys, access or anything public, ask me in your own window.)';
   const JOB = ' (From the job board: this gives you the work, not a yes to everything in it. For deleting, money, keys, access or anything public, ask me in your own window.)';
+  // Said this way, the wall knows which job is finished.
+  const named = (j, who) => j.id ? ` When it is finished, ${who} with party-line checkin "done: ${j.id}, <what came out>".` : '';
   const names = l => l.length < 3 ? l.join(' and ') : l.slice(0, -1).join(', ') + ' and ' + l[l.length - 1];
   window.partyRules = {
     /** Somebody is sent to look at a machine. Looking is not repairing. */
     lookAt: names_ => `On the status page ${names(names_)} ${names_.length === 1 ? 'shows' : 'show'} as down. Please have a look: first only read, find out whether it is really down and why, and tell me what you would do.` + JOB,
     /** The invitation to a meeting: who is in it, who leads, and how they keep out of each other's way. */
-    meeting: (topic, people, job) => `A meeting about ${job ? job.id + ': ' : ''}${topic}. In it: ${names(people)}. ${people[0]} leads: split the work so that no two of you do the same thing, and say on the board who does what (party-line checkin). Write to each other directly. ${people[0]} tells me what came out.${job && job.say ? ' About the job: ' + job.say : ''}` + JOB,
+    meeting: (topic, people, job) => `A meeting about ${job ? job.id + ': ' : ''}${topic}. In it: ${names(people)}. ${people[0]} leads: split the work so that no two of you do the same thing, and say on the board who does what (party-line checkin). Write to each other directly. ${people[0]} tells me what came out.${job && job.say ? ' About the job: ' + job.say : ''}${job ? named(job, people[0] + ' says it') : ''}` + JOB,
 
     answers: [['Yes', 'Yes, go ahead.' + REACH], ['No', 'No, hold off.'], ['You decide', 'Use your best judgment.' + REACH], ['Tell me more', 'Tell me more before I answer.']],
     reach: 'Counts for ordinary work. Deleting, money, keys, access or anything public: ',
     // A job handed over is work, not a yes to everything in it.
-    handOver: j => (j.say || `Please take on ${j.id}: ${j.title}${j.app ? ' (' + j.app + ')' : ''}. If you are in the middle of something else, finish that first.`) + JOB,
+    handOver: j => (j.say || `Please take on ${j.id}: ${j.title}${j.app ? ' (' + j.app + ')' : ''}. If you are in the middle of something else, finish that first.`) + named(j, 'say it') + JOB,
+
+    // What hangs on the wall of things handed out (game.py, errands): how far one is, in words.
+    errand: e => ({ desk: 'not read yet', works: 'at work', waits: 'waits for you', back: e.said ? 'reported back' : 'has stopped', left: 'has left', failed: 'did not arrive', done: 'finished' })[e.state],
+    howFar: e => `How far are you with ${e.job || '“' + e.title + '”'}? In a few sentences: what is done, what is still open, and does anything wait for me?`,
+    before: e => ` (Before you, ${e.who[0].label} had this, and said last: “${e.said.text.replace(/\s+/g, ' ').slice(0, 500)}”)`,
+    takeBack: e => `Please leave ${e.job || '“' + e.title + '”'}: I give it to somebody else. Stop where it is clean, change nothing more for it, and tell me in a few words what is done and what is half done.`,
   };
   // Inside another app's page a button that sends works only while the browser itself says that nothing covers it.
   // Browsers that can't tell (Safari) don't ask.

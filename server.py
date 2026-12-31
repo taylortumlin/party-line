@@ -1928,7 +1928,7 @@ def racks_loop():
         time.sleep(60)
 
 
-JOBS = {"on": bool(JOBS_CMD), "ok": False, "at": None, "list": []}
+JOBS = {"on": bool(JOBS_CMD), "ok": False, "at": None, "list": [], "track": {}}
 JOB_KEYS = (("id", 40), ("title", 200), ("app", 60), ("state", 20), ("url", 400), ("say", 1200), ("why", 600))
 
 
@@ -1938,16 +1938,21 @@ def read_jobs(raw):
     if not isinstance(got, list):
         raise ValueError("not a list")
     out = []
-    for j in got[:200]:
+    for j in got[:400]:
         if not isinstance(j, dict) or not str(j.get("id") or "").strip() or not str(j.get("title") or "").strip():
             continue
         row = {k: str(j.get(k) or "")[:n] for k, n in JOB_KEYS}
         if not re.match(r"https?://", row["url"]):
             row["url"] = ""
-        if row["state"] not in ("yours", "open"):
+        if row["state"] not in ("yours", "open", "doing", "done"):
             row["state"] = "open"
         out.append(row)
-    return out[:80]
+    return out
+
+
+def split_jobs(rows):
+    """What hangs on the board, and the state of the rest: somebody does it, or it is finished ({id: state})."""
+    return [r for r in rows if r["state"] in ("yours", "open")][:80], {r["id"]: r["state"] for r in rows if r["state"] in ("doing", "done")}
 
 
 def jobs_once():
@@ -1955,7 +1960,8 @@ def jobs_once():
         r = subprocess.run([JOBS_CMD], capture_output=True, timeout=50, stdin=subprocess.DEVNULL, cwd=HOME)
         if r.returncode:
             raise ValueError("exit code %d" % r.returncode)
-        JOBS.update(ok=True, list=read_jobs(r.stdout[:1 << 20].decode("utf-8", "replace")), at=int(time.time() * 1000))
+        board, track = split_jobs(read_jobs(r.stdout[:1 << 20].decode("utf-8", "replace")))
+        JOBS.update(ok=True, list=board, track=track, at=int(time.time() * 1000))
     except (OSError, ValueError, subprocess.SubprocessError) as e:
         if JOBS["ok"] or JOBS["at"] is None:
             log("jobs: %s did not answer (%s)" % (os.path.basename(JOBS_CMD), type(e).__name__ if not isinstance(e, ValueError) else e))
@@ -1993,11 +1999,27 @@ def needs():
 
 def game_state(full=False):
     """The game, for the pages. Call with ROOM.lock held."""
-    waiting = len(needs()) + len(asks())
-    sids = [s["sid"] for s in ROOM.live]
+    calls = needs() + asks()
+    waiting, sids, out = len(calls), [s["sid"] for s in ROOM.live], errands({c["sid"] for c in calls})
     if not full:
-        return GAME.summary(sids, waiting)
-    return dict(GAME.details(sids, waiting), jobs=dict(JOBS))
+        return dict(GAME.summary(sids, waiting), errands=out)
+    return dict(GAME.details(sids, waiting), jobs=dict(JOBS), errands=out)
+
+
+def errands(waits=None):
+    """What the owner handed out, and how far it is. Call with ROOM.lock held; the scanner does so too, so that what a
+    session read and said is kept even if no page is open and the session leaves."""
+    if not GAME.mine["errands"]:
+        return []
+
+    def mail(mid):
+        ev = ROOM.events.get(ROOM.sent.get(mid) or "")
+        return {t.get("sid"): t.get("status") for t in ev["targets"]} if ev else {}
+
+    def said(sid):
+        path = ROOM.paths.get(sid)
+        return screen_of(path)["said"] if path else None
+    return GAME.errands({s["sid"]: s for s in ROOM.live}, {c["sid"] for c in needs() + asks()} if waits is None else waits, mail, said, JOBS["track"])
 
 
 # --------------------------------------------------------------------------- claims
@@ -2589,6 +2611,12 @@ class Handler(BaseHTTPRequestHandler):
         if not isinstance(pids, list) or not pids or not all(isinstance(p, int) for p in pids):
             return self._json(400, {"error": "pick at least one session"})
         res = send_message(pids, text.strip())
+        what = body.get("follow")            # the owner wants to see on the wall how far this gets
+        got = {t["sid"]: t["name"] for t in res.get("targets", []) if t["status"] != "failed"}
+        if isinstance(what, dict) and res.get("id"):
+            with ROOM.lock:
+                live = [s["sid"] for s in ROOM.live]
+            res["followed"] = GAME.hand_out(res["id"], what, text.strip(), got, live)
         log("sent %s to %s" % (res.get("id"), [(t["name"], t["status"]) for t in res.get("targets", [])]))
         self._json(200, res)
 
@@ -2598,6 +2626,8 @@ def scanner():
     while True:
         try:
             scan()
+            with ROOM.lock:
+                errands()
             ROOM.scan_err = None
             if not READY.is_set():
                 log("first scan: %d transcripts, %d events in %.1fs" % (len(ROOM.files), len(ROOM.events), time.time() - t0))

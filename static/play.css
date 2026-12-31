@@ -53,6 +53,7 @@
 .fcard::after{content:"SEEN";position:absolute;right:14px;bottom:10px;padding:1px 7px;border:3px solid #b3261e;color:#b3261e;font-weight:bold;font-size:17px;letter-spacing:2px;transform:rotate(-9deg) scale(1.8);opacity:0}
 .fcard.stamped::after{opacity:.85;transform:rotate(-9deg);transition:transform .12s ease-in,opacity .08s}
 .jobs{max-height:min(150px,26vh)}
+.outli{display:flex;align-items:flex-start;gap:4px}.outli .res{flex:1;min-width:0}.outli .b{flex:none;margin:3px}
 /* the shop */
 .shop{display:grid;grid-template-columns:repeat(auto-fill,minmax(104px,1fr));gap:4px;max-height:52vh;overflow:auto;padding:1px}
 .ware{display:flex;flex-direction:column;align-items:center;gap:2px;font:inherit;color:#000;background:var(--face);border:0;padding:6px 4px;text-align:center;cursor:default}

@@ -102,6 +102,7 @@
     const W0 = 0.03;
     B.b(0, 1, 5, W0, 1.4, 3, '#6e4f2c'); B.b(0, 1.07, 5.07, W0 + 0.01, 1.26, 2.86, '#b98a52'); walls.push('jobs');
     B.b(0, 1, 8.6, W0, 1.3, 2, '#8c8c94'); B.b(0, 1.05, 8.65, W0 + 0.01, 1.2, 1.9, '#f4f6f4');
+    B.b(0, 0.96, 1.5, W0, 1.5, 3.27, '#6e4f2c'); B.b(0, 1.02, 1.56, W0 + 0.01, 1.38, 3.15, '#2f5f52');                          // what you handed out
     B.b(0, 0, DOOR.z - 0.6, W0, 2.2, 1.2, '#6b4429', 3); B.b(0, 0.05, DOOR.z - 0.52, W0 + 0.02, 2.05, 1.04, '#8a5a3a', 3); B.b(0.05, 1, DOOR.z + 0.35, 0.05, 0.06, 0.08, '#e6c35c'); B.b(0.02, 0, DOOR.z - 0.6, 1.1, 0.015, 1.2, '#4b3a2a');
     B.b(0, 1.2, 13, W0, 0.24, 0.16, '#f4f1e4'); B.b(W0, 1.28, 13.05, 0.03, 0.08, 0.06, '#c93b2e');                              // the light switch
     { // the server room: grey, cool, with a raised floor
@@ -147,7 +148,7 @@
   const GOODS_SOLID = { fish: [17.9, 5, 0.5, 1.2], juke: [16.6, 14.9, 1, 0.7] };
 
   // ------------------------------------------------------------------ state
-  const S = { rev: 0, boot: '', loaded: false, okAt: 0, sessions: [], needs: [], asks: [], game: null, full: null, owner: 'boss', version: '', log: new Map(), racks: { on: false, ok: false, rev: -1, groups: [] }, calls: new Set() };
+  const S = { rev: 0, boot: '', loaded: false, okAt: 0, sessions: [], needs: [], asks: [], game: null, full: null, owner: 'boss', version: '', log: new Map(), racks: { on: false, ok: false, rev: -1, groups: [] }, calls: new Set(), cards: null, read: new Map() };
   const you = { x: 10, z: 14.9, yaw: 0, pitch: -0.08, step: 0, fast: 0 };
   let hold = null;                 // what you carry: {kind: 'job'|'done'|'mug'|'can'|'cat', …}
   let playing = false, target = null, closing = 0, party = 0;
@@ -183,8 +184,8 @@
   }
   async function move(op, arg) { const j = await post('/api/game', { op, arg: arg || '' }); S.game = S.full = j.game; dress(); return j; }
   async function full() { const r = await fetch('/api/game', { cache: 'no-store' }); if (!r.ok) throw new Error('HTTP ' + r.status); S.game = S.full = await r.json(); return S.full; }
-  async function tell(list, text) {
-    const j = await post('/api/send', { text, targets: list.map(p => p.s.pid) }), bad = (j.targets || []).filter(t => t.status === 'failed');
+  async function tell(list, text, follow) {
+    const j = await post('/api/send', { text, targets: list.map(p => p.s.pid), follow }), bad = (j.targets || []).filter(t => t.status === 'failed');
     if (!(j.targets || []).length || bad.length === j.targets.length) throw new Error((bad[0] && bad[0].error) || j.error || 'not delivered');
     return bad;
   }
@@ -198,7 +199,7 @@
       const first = !S.loaded, since = S.resync || S.okAt; S.resync = 0;
       Object.assign(S, { boot: j.boot, version: j.version, rev: j.rev, okAt: now(), sessions: j.sessions || [], needs: j.needs || [], asks: j.asks || [], guard: j.guard, loaded: true });
       if (j.game) S.game = Object.assign({}, S.full || {}, j.game);
-      staff(first); dress();
+      staff(first); dress(); if (box.open && box.tick) box.tick(); if (!first) turned(); S.cards = new Map(errands().map(e => [e.id, e.state]));
       const calls = new Set([...S.asks, ...S.needs].map(c => c.sid)); if (!first && [...calls].some(c => !S.calls.has(c))) SND.ring(8.95, 13.15); S.calls = calls;
       if (j.racks && j.racks.on && (j.racks.rev !== S.racks.rev || j.racks.ok !== S.racks.ok)) loadRacks();
       for (const ev of j.events || []) if (['post', 'peer', 'reply'].includes(ev.kind) && ev.from && ev.from.sid) S.log.set(ev.id, ev);
@@ -216,7 +217,12 @@
     const fresh = was ? [...S.log.values()].filter(e => e.kind === 'post' && e.type === 'checkin' && /^done\b/i.test(e.text || '') && e.ts > was) : [];
     try { localStorage.setItem('plFloor.seen', String(now())); } catch (e) { /* fine */ }
     const since = fresh.length && now() - was > 1800000 ? `Since you were last here, ${ago(was)}, ${fresh.length} ${fresh.length === 1 ? 'thing' : 'things'} got finished. ` : '';
-    return since + `${n} ${n === 1 ? 'person is' : 'people are'} in. ` + (c ? `${c} ${c === 1 ? 'wants' : 'want'} a word with you. ` : 'Nobody needs you right now. ') + (p ? `${p} finished ${p === 1 ? 'folder waits' : 'folders wait'} for a look.` : '');
+    return since + `${n} ${n === 1 ? 'person is' : 'people are'} in. ` + (c ? `${c} ${c === 1 ? 'wants' : 'want'} a word with you. ` : 'Nobody needs you right now. ') + (p ? `${p} finished ${p === 1 ? 'folder waits' : 'folders wait'} for a look.` : '') + handed();
+  }
+
+  function handed() {
+    const l = errands(), n = (...k) => l.filter(e => k.includes(e.state)).length, part = [[n('works', 'desk'), 'under way'], [n('waits'), n('waits') === 1 ? 'waits for you' : 'wait for you'], [n('back'), 'reported back or stopped'], [n('left', 'failed'), 'without anybody'], [n('done'), 'finished']].filter(q => q[0]).map(q => q.join(' '));
+    return part.length ? ' Of what you handed out: ' + part.join(', ') + '.' : '';
   }
 
   // ------------------------------------------------------------------ the people: who sits where, and how they get there
@@ -235,6 +241,14 @@
     const out = [];
     for (const g of S.racks.groups) for (let i = 0; i < g.items.length; i += RACK_N) if (out.length < RACKS.length) out.push({ at: RACKS[out.length], name: g.name + (g.items.length > RACK_N ? ' ' + (i / RACK_N + 1) : ''), items: g.items.slice(i, i + RACK_N) });
     return out;
+  }
+  /** What you handed out: twelve cards on the wall at most, the newest first (game.py says how far each one is). */
+  const errands = () => ((S.game && S.game.errands) || []).slice(-12).reverse();
+  const spotOf = i => ({ y: 2.16 - Math.floor(i / 4) * 0.45, z: 4.62 - (i % 4) * 0.77 });   // the upper left corner of a card is at y + .17, z
+  const jobName = e => e.job || clip(e.title, 40);
+  /** Something on the wall came to an end while you were in: say so once. A stop is no end, so it says nothing. */
+  function turned() {
+    for (const e of errands()) { const was = S.cards && S.cards.get(e.id); if (!was || was === e.state || !['done', 'left', 'failed'].includes(e.state)) continue; if (e.state === 'done') SND.good(); note(e.state === 'done' ? jobName(e) + ' is finished. The card on the wall says how.' : `${jobName(e)}: ${e.who[0].label} ${RULES.errand(e)}. The folder is back on the wall.`, 6000); }
   }
   const downs = () => S.racks.ok ? S.racks.groups.flatMap(g => g.items.filter(i => i.state === 'down')) : [];
   async function loadRacks() { try { const r = await fetch('/api/racks', { cache: 'no-store' }); if (!r.ok) return; const j = await r.json(), before = downs().length, known = S.racks.rev >= 0; Object.assign(S.racks, j); dressed = ''; dress(); const d = downs(); if (known && d.length > before) SND.alarm(23.7, 3.1); if (known && d.length > before) note(d[0].name + ' went down. The server room is red.', 7000); } catch (e) { /* the next poll asks again */ } }
@@ -323,7 +337,7 @@
   let dressed = '';
   /** Everything that changes now and then: folders, papers on the board, screens, lamps, what the shop brought. */
   function dress() {
-    const g = S.game, sig = JSON.stringify([g && g.owned, g && g.dry, wet.size, S.full && S.full.cards.map(c => c.id), hold && hold.id, g && g.today, S.racks.rev, S.full && S.full.jobs && S.full.jobs.list.length, [...people.values()].map(p => [p.desk, stateOf(p), p.actAt]), guard(), S.game && S.game.closed && 1, hour | 0, meeting() && meeting().ts]);
+    const g = S.game, sig = JSON.stringify([g && g.owned, g && g.dry, wet.size, S.full && S.full.cards.map(c => c.id), hold && hold.id, g && g.today, S.racks.rev, S.full && S.full.jobs && S.full.jobs.list.length, [...people.values()].map(p => [p.desk, stateOf(p), p.actAt]), guard(), S.game && S.game.closed && 1, hour | 0, meeting() && meeting().ts, errands().map(e => [e.id, e.state, !!e.read])]);
     if (sig === dressed) return; dressed = sig;
     const B = new Boxes(), G = new Boxes(), D2 = new Boxes(), t = trays();
     for (const [i, d] of DESKS.entries()) {
@@ -336,6 +350,16 @@
     for (const [k, list] of t) list.forEach((c, i) => { const [x, z] = k === 'you' ? [10.85, 13.02] : [DESKS[k].x + 0.44, DESKS[k].z - 0.16]; folder(B, x + (i % 2) * 0.02, (k === 'you' ? 0.87 : 0.79) + i * 0.036, z, '#5fae6a'); });
     const jobs = S.full && S.full.jobs && S.full.jobs.on ? S.full.jobs.list : [];
     jobs.slice(0, 40).forEach((j, i) => { const c = j.state === 'yours' ? '#ff9a8a' : ['#f7e36b', '#ffffff', '#bfe3f2'][i % 3]; B.b(0.045, 2.02 - Math.floor(i / 10) * 0.3, 7.62 - (i % 10) * 0.275, 0.008, 0.22, 0.2, c, 0, 0.35); B.b(0.05, 2.21 - Math.floor(i / 10) * 0.3, 7.71 - (i % 10) * 0.275, 0.015, 0.03, 0.03, '#c93b2e'); });
+    const lying = {};
+    errands().forEach((e, i) => {
+      const { y, z } = spotOf(i), gone = e.state === 'left' || e.state === 'failed', p = people.get(e.who[0].sid), h = fnv(e.who[0].sid), shirt = (p && p.shirt) || '#7d8494', on = (dy, dz, h2, w, c, g, x = 0.053) => B.b(x, y + dy, z - dz - w, 0.006, h2, w, c, 0, g || 0.35);
+      on(-0.19, 0, 0.38, 0.69, e.state === 'done' ? '#c4ecb0' : gone ? '#b9b7ae' : '#fffdf2', 0.4, 0.045);
+      on(0.05, 0.05, 0.05, 0.15, HAIR[(h >>> 8) % HAIR.length]); on(-0.06, 0.05, 0.11, 0.15, gone ? '#9a988f' : SKIN[h % SKIN.length]); on(-0.15, 0.03, 0.09, 0.19, gone ? '#8c8a82' : shirt);
+      for (let r = 0; r < 3; r++) on(0.08 - r * 0.055, 0.27, 0.022, 0.16 + (fnv(e.id + r) % 5) * 0.035, gone ? '#8c8a82' : '#6a665a');
+      const far = e.state === 'done' ? 3 : e.read ? 2 : 1; for (let r = 0; r < 3; r++) on(-0.14, 0.27 + r * 0.09, 0.05, 0.065, r < far ? '#2f9a4a' : '#cfcabb', 0.6);
+      on(0.08, 0.6, 0.06, 0.06, { works: '#1fd655', waits: '#ff3b2e', done: '#1f8a3c', desk: '#5a5f6e', back: '#2f7fe0' }[e.state] || '#ff8a1f', 1);
+      if (e.state !== 'done') for (const w of e.who) { const q = people.get(w.sid); if (!q || q.desk < 0 || q.leaving) continue; const k = lying[q.desk] = (lying[q.desk] || 0) + 1; if (k < 4) folder(B, DESKS[q.desk].x + 0.04 + (k % 2) * 0.03, 0.72 + k * 0.036, DESKS[q.desk].z - 0.02, '#d9b45c'); }   // the folder you gave them lies on their desk
+    });
     const n = Math.min(25, doneToday()); for (let i = 0; i < n; i++) B.b(0.045, 1.95 - Math.floor(i / 10) * 0.3, 10.35 - (i % 10) * 0.16, 0.006, 0.2, 0.03, i % 5 === 4 ? '#c93b2e' : '#1b1b1b');
     B.b(19.9, 2.42, 2.8, 0.12, 0.16, 0.3, guard(), 0, 0.9);   // over the door: Network Guard
     B.b(23.56, 1.04, 3.16, 0.58, 0.34, 0.01, '#0f2a3a', 0, 1); for (let i = 0; i < 4; i++) B.b(23.62, 1.3 - i * 0.07, 3.17, 0.12 + (fnv('c' + i) % 5) * 0.07, 0.025, 0.01, '#8fd0e8', 0, 1);
@@ -375,6 +399,7 @@
     if (!hold) add(9.62, 0.9, 13.28, 0.24, 'Open the shop catalogue', shop);
     if (!hold) add(10.17, 0.93, 13.05, 0.22, 'Take the megaphone: talk to everybody', () => talkAll());
     if (S.full && S.full.jobs && S.full.jobs.on) add(0.05, 1.7, 6.5, 1.15, hold && hold.kind === 'job' ? 'Pin the folder back' : `The job board (${S.full.jobs.list.length})`, jobs, 3);
+    if (!hold) { const l = errands(); add(0.05, 1.7, 3.13, 1.25, l.length ? `What you handed out (${l.length})` : 'What you hand out will hang here', out_, 3.4); l.forEach((e, i) => { const { y, z } = spotOf(i); add(0.05, y, z - 0.35, 0.3, `${jobName(e)}: ${e.who[0].label} ${RULES.errand(e)}`, () => card(e.id), 3.4); }); }
     if (!hold) add(0.05, 1.8, 9.6, 0.8, `Finished today (${doneToday()})`, wall, 3);
     if (!hold) add(19.2, 1.2, 7.5, 0.55, 'Take a cup of coffee', () => take({ kind: 'mug' }));
     if (hold && hold.kind === 'mug') add(19.2, 1.2, 7.5, 0.55, 'Put the cup back', drop);
@@ -415,22 +440,22 @@
   // ------------------------------------------------------------------ the window for words
   const box = { open: false, busy: false };
   function show(title, ...nodes) {
-    $('boxT').textContent = title; const i = $('boxIn'); i.textContent = ''; i.append(...nodes.filter(Boolean)); i.scrollTop = 0;
+    box.tick = null; $('boxT').textContent = title; const i = $('boxIn'); i.textContent = ''; i.append(...nodes.filter(Boolean)); i.scrollTop = 0;
     $('box').hidden = false; box.open = true; $('hint').textContent = ''; $('hint')._t = ''; box.busy = false; keys.clear(); if (document.pointerLockElement) document.exitPointerLock();
     const f = i.querySelector('.go:not(:disabled)') || i.querySelector('textarea,button') || $('boxX'); f.focus({ preventScroll: true });
   }
-  function hide() { if (!box.open) return; $('box').hidden = true; box.open = false; if (hold && hold.kind === 'done') note('Stamp it at your desk, or press Q to put it back.'); $('cv').focus(); lock(); }
+  function hide() { if (!box.open) return; $('box').hidden = true; box.open = false; box.tick = null; if (hold && hold.kind === 'done') note('Stamp it at your desk, or press Q to put it back.'); $('cv').focus(); lock(); }
   $('boxX').addEventListener('click', hide);
   const btn = (text, fn, cls) => { const b = el('button', cls || '', text); b.type = 'button'; b.addEventListener('click', fn); return b; };
   const row = (...n) => { const r = el('div', 'row'); r.append(...n.filter(Boolean)); return r; };
   const link = (text, href) => { const a = el('a', 'b', text); a.href = href; a.target = '_blank'; a.rel = 'noopener'; return a; };
   /** A button that sends: once, never while something covers it, and it says what became of it. */
-  function sender(text, list, words2, out, after) {
+  function sender(text, list, words2, out, after, follow) {
     const b = btn(text, async () => {
       const t = typeof words2 === 'function' ? words2() : words2; if (box.busy || !t) return;
       if (RULES.covered()) { out.textContent = 'Something lies over this button, so nothing was sent. Open Party Line in its own window.'; out.className = 'err'; return; }
       box.busy = true; b.disabled = true; out.className = 'm'; out.textContent = 'Sending…';
-      try { const bad = await tell(typeof list === 'function' ? list() : list, t); if (bad.length) note('Not delivered to ' + bad.map(x => x.name).join(', ') + '.', 6000); box.busy = false; after(); }
+      try { const bad = await tell(typeof list === 'function' ? list() : list, t, follow && follow()); if (bad.length) note('Not delivered to ' + bad.map(x => x.name).join(', ') + '.', 6000); box.busy = false; after(); }
       catch (e) { box.busy = false; b.disabled = false; out.className = 'err'; out.textContent = 'Not sent: ' + e.message; }
     }, 'go');
     RULES.watch(b); return b;
@@ -487,17 +512,61 @@
     for (const e of l) { const li = el('li'), p = people.get(e.from.sid); li.append(el('b', '', p ? p.s.label : e.from.label || 'Somebody'), el('span', 'm', ', ' + ago(e.ts)), el('div', '', clip(e.text.replace(/^done\b\W*/i, ''), 400))); li.style.padding = '5px 9px'; ol.append(li); }
     show('Finished today', l.length ? ol : el('div', 'paper', 'Nothing yet. The day is young.'), row(el('span', 'sp'), btn('Walk on', hide, 'go')));
   }
-  function speak(p, text = '') {
-    const t = el('textarea'), out = el('div', 'm'), r = row(); t.maxLength = 8000; t.value = text; t.placeholder = 'Message ' + p.s.label; t.setAttribute('aria-label', t.placeholder);
+  function speak(p, text = '', kind = '', title = '') {
+    const t = el('textarea'), out = el('div', 'm'), r = row(), keep = el('input'), keepL = el('label', 'keep m'); keep.type = 'checkbox'; keep.checked = !!kind; keepL.append(keep, document.createTextNode(' Follow it: a card on the wall says how far they are')); t.maxLength = 8000; t.value = text; t.placeholder = 'Message ' + p.s.label; t.setAttribute('aria-label', t.placeholder);
     if (!p.s.sendable) return show(p.s.label, el('p', '', 'This session does not take messages.'), row(btn('Close', hide)));
     if (!text) for (const q of ['What is your status?', 'Keep going.', 'Wrap up and report back.']) r.append(btn(q, () => { t.value = q; t.focus(); }));
-    show('To ' + p.s.label, t, r, out, row(el('span', 'sp'), btn('Never mind', hide), sender('Say it', [p], () => t.value.trim(), out, () => { words(p, 'On it.'); hide(); }))); t.focus();
+    show('To ' + p.s.label, t, r, keepL, out, row(el('span', 'sp'), btn('Never mind', hide), sender('Say it', [p], () => t.value.trim(), out, () => { words(p, 'On it.'); hide(); }, () => keep.checked ? { kind: kind || 'word', title: title || clip(t.value, 160) } : undefined))); t.focus();
   }
   function give(p) {
-    const j = hold.job, t = el('textarea'), out = el('div', 'm'); t.value = RULES.handOver(j); t.maxLength = 8000; t.setAttribute('aria-label', 'What you say with it');
+    const j = hold.job, t = el('textarea'), out = el('div', 'm'); t.value = j.words || RULES.handOver(j); t.maxLength = 8000; t.setAttribute('aria-label', 'What you say with it');
+    const has = holders(j).filter(w => w.sid !== p.sid);
     if (!p.s.sendable) return note(p.s.label + ' does not take messages.');
-    show('Hand ' + j.id + ' to ' + p.s.label, el('div', 'paper', j.title), el('p', 'm', p.s.status === 'busy' ? 'They are in the middle of something.' : 'They have time.'), t, out,
-      row(btn('Keep it', hide), el('span', 'sp'), sender('Put it on the desk', [p], () => t.value.trim(), out, () => { hold = null; handyAt = 0; dressed = ''; dress(); confetti(p.x, 1.4, p.z, ['#d9b45c', '#ffffff'], 16, 1); words(p, 'I’ll take it from here.'); hide(); })));
+    show('Hand ' + j.id + ' to ' + p.s.label, el('div', 'paper', j.title), el('p', 'm', p.s.status === 'busy' ? 'They are in the middle of something.' : 'They have time.'), has.length && el('p', 'err', `${has.map(w => w.label).join(' and ')} ${has.length > 1 ? 'have' : 'has'} this one already. Take it back first, on the wall, or two people do the same work.`), t, out,
+      row(btn('Keep it', hide), el('span', 'sp'), sender('Put it on the desk', [p], () => t.value.trim(), out, () => { hold = null; handyAt = 0; dressed = ''; dress(); confetti(p.x, 1.4, p.z, ['#d9b45c', '#ffffff'], 16, 1); words(p, 'I’ll take it from here.'); hide(); }, () => ({ kind: j.kind || 'job', title: j.title, job: j.free ? '' : j.id, again: j.again }))));
+  }
+  /** Who of those still here has this job from you, and isn't finished with it. */
+  const holders = j => j.free ? [] : ((S.game && S.game.errands) || []).filter(e => e.job === j.id && e.state !== 'done').flatMap(e => e.who).filter(w => people.has(w.sid) && !['left', 'failed'].includes(w.state));
+  /** The wall of what you handed out: all of it, then one card. A card keeps up while you read it. */
+  function out_() {
+    const l = errands(), ol = el('ol'); if (!l.length) return show('What you handed out', el('div', 'paper', 'Nothing yet. Take a folder from the job board and put it on somebody’s desk: a card here says whether it was read, who is at work on it, and what came out.'), row(el('span', 'sp'), btn('Walk on', hide, 'go')));
+    for (const e of l) { const b = btn('', () => card(e.id)); b.append(el('b', '', e.job ? e.job + ' ' : ''), document.createTextNode(clip(e.title, 90)), el('div', 'm', `${LAMP[e.state]} ${e.who.map(w => w.label).join(', ')}: ${RULES.errand(e)}, handed over ${ago(e.ts)}`)); const li = el('li'); li.append(b); ol.append(li); }
+    show('What you handed out', ol, row(el('span', 'sp'), btn('Walk on', hide)));
+  }
+  const LAMP = { desk: '⚪', works: '🟢', waits: '🔴', back: '🔵', left: '🟠', failed: '🟠', done: '✅' };
+  function card(id) {
+    const body = el('div', 'errand'), find = () => ((S.game && S.game.errands) || []).find(e => e.id === id), e0 = find(); if (!e0) return note('That card is off the wall.');
+    S.read.set(id, e0.state); let drawn2 = '';
+    const down = async (e, then) => { try { const j = await move('down', e.id); if (then) then(); else { hide(); note(j.said); } } catch (x) { oops(x); } };
+    const folderOf = e => ({ kind: 'job', id: 'job:' + e.id, job: { id: e.job || 'the folder', again: e.id, free: !e.job, title: e.title, kind: e.kind === 'meet' ? 'job' : e.kind, words: e.kind === 'meet' ? '' : e.text + (e.said ? RULES.before(e) : '') } });
+    const draw = () => {
+      const e = find(); if (!e) { body.textContent = ''; body.append(el('div', 'paper', 'This card is off the wall.')); return; }
+      const lead = people.get(e.who[0].sid), here = lead && !lead.leaving, live = e.who.map(w => people.get(w.sid)).filter(Boolean), now2 = live.filter(p => p.s.checkin && p.s.checkin.ts > e.ts).map(p => [p.s.label, p.s.checkin]);
+      const sig = JSON.stringify([e, now2, Math.floor(now() / 60000)]); if (sig === drawn2) return; drawn2 = sig; S.read.set(id, e.state);
+      const ol = el('ol', 'way'), step = (on, text, more) => { const li = el('li', on ? 'on' : ''); li.append(el('b', '', on ? '✓ ' : '○ '), document.createTextNode(text)); if (more) li.append(el('span', 'm', ', ' + more)); ol.append(li); };
+      step(true, 'Handed to ' + e.who.map(w => w.label).join(', '), ago(e.ts)); step(!!e.read, e.read ? 'Read' : 'Not read yet', e.read ? ago(e.read) : '');
+      if (e.started && !e.done) step(true, 'Marked as begun on the project list');
+      step(!!e.done, e.done ? 'Finished' + (e.done.label ? ' by ' + e.done.label : '') : 'Not finished yet', e.done ? ago(e.done.ts) : '');
+      const st = el('div', '', LAMP[e.state] + ' '); if (!e.done) st.append(...(e.who.length > 1 ? e.who.flatMap((w, i) => [el('b', '', (i ? ', ' : '') + w.label), document.createTextNode(' ' + RULES.errand({ state: w.state, said: i ? null : e.said }))]) : [el('b', '', e.who[0].label), document.createTextNode(' ' + RULES.errand(e))]));
+      const said = e.done ? e.done.text : e.said && ['back', 'left', 'waits'].includes(e.state) ? e.said.text : '', paper = said && el('div', 'paper', said);
+      if (paper && !e.done) paper.prepend(el('div', 'm', 'Said last, ' + ago(e.said.ts) + ':'));
+      const news2 = !e.done && now2.map(([l, c]) => el('div', 'm', `${l} on the board, ${ago(c.ts)}: “${clip(c.text, 220)}”`));
+      const filed = e.done && e.done.post && S.full && S.full.cards.some(c => c.id === e.done.post), r = row();
+      if (e.done) r.append(el('span', 'sp'), filed ? btn('Seen ✓ +2', async () => { try { const j = await move('stamp', e.done.post); hide(); if (j.ok) SND.stamp(); note(j.said); } catch (x) { oops(x); } }, 'go') : btn('Take the card down', () => down(e), 'go'));
+      else if (!here || e.state === 'failed') r.append(btn('Take the card down', () => down(e)), el('span', 'sp'), hold ? '' : btn('Take the folder', () => { take(folderOf(e)); hide(); note('Put it on somebody’s desk, and the old card goes.'); }, 'go'));
+      else {
+        r.append(btn('Card down', () => down(e)), lead.s.sendable ? btn('Take it back…', () => back(e, lead, folderOf)) : '', btn('Their screen', () => shoulder(lead)), el('span', 'sp'));
+        r.append(e.state === 'waits' ? btn('Hear them out', () => { const w = e.who.find(q => q.state === 'waits'); meet(people.get(w.sid) || lead); }, 'go') : lead.s.sendable ? btn('Ask how far…', () => speak(lead, RULES.howFar(e)), 'go') : '');
+      }
+      const had = body.contains(document.activeElement); body.textContent = ''; body.append(...[el('div', '', e.title), ol, !e.done && st, ...(news2 || []), paper, r].filter(Boolean)); if (had) { const f = body.querySelector('.go,button'); if (f) f.focus({ preventScroll: true }); }
+    };
+    draw(); show(e0.job || 'What you handed out', body); box.tick = draw;
+  }
+  function back(e, p, folderOf) {
+    const t = el('textarea'), out = el('div', 'm'); t.value = RULES.takeBack(e); t.maxLength = 8000; t.setAttribute('aria-label', 'What you tell them');
+    show('Take it back from ' + p.s.label, el('p', 'm', 'They hear that they should stop, and you have the folder in your hands again.'), t, out, row(btn('Leave it with them', hide), el('span', 'sp'), sender('Take it back', [p], () => t.value.trim(), out, async () => {
+      const f = folderOf(e); try { await move('down', e.id); } catch (x) { oops(x); } hide(); if (!hold) take(f); words(p, 'All right. It’s yours again.');
+    }))); t.focus();
   }
   function talkAll() {
     const all = [...people.values()].filter(p => p.s.sendable && !p.leaving), t = el('textarea'), out = el('div', 'm'); t.maxLength = 8000; t.placeholder = 'To all ' + all.length; t.setAttribute('aria-label', t.placeholder);
@@ -512,15 +581,15 @@
     topic.maxLength = 160; topic.value = job ? job.title : ''; topic.placeholder = 'What is it about?'; topic.setAttribute('aria-label', topic.placeholder); t.maxLength = 8000; t.setAttribute('aria-label', 'The invitation');
     const paint = () => {
       for (const b of ol.querySelectorAll('button')) { const k = pick.indexOf(b._p); b.setAttribute('aria-pressed', k >= 0); b.firstChild.textContent = k === 0 ? '★ ' : k > 0 ? '✓ ' : '\u00a0\u00a0 '; b.lastChild.textContent = (k === 0 ? ' leads' : '') + ', ' + (b._p.s.status === 'busy' ? 'working' : b._p.s.status === 'waiting' ? 'waiting' : 'has time'); }
-      if (!mine) t.value = pick.length > 1 && topic.value.trim() ? RULES.meeting(topic.value.trim(), pick.map(p => p.s.label), job) : '';
+      if (!mine) t.value = pick.length > 1 && topic.value.trim() ? RULES.meeting(topic.value.trim(), pick.map(p => p.s.label), job && !job.free ? job : null) : '';
       go.disabled = pick.length < 2 || !topic.value.trim();
     };
     for (const p of all) { const b = btn('', () => { const k = pick.indexOf(p); if (k >= 0) pick.splice(k, 1); else if (pick.length < CHAIRS.length) pick.push(p); else { out.textContent = 'Six chairs, six people.'; } paint(); }); b._p = p; b.append(el('b', '', ''), el('b', '', p.s.label), el('span', 'm', '')); const li = el('li'); li.append(b); ol.append(li); }
     topic.addEventListener('input', paint); t.addEventListener('input', () => { mine = !!t.value.trim(); });
     const go = sender('Call them in', () => pick, () => t.value.trim(), out, async () => {
-      const label = (job ? job.id + ': ' : '') + topic.value.trim(), sids = pick.map(p => p.sid); if (job) hold = null; hide();
+      const label = (job && !job.free ? job.id + ': ' : '') + topic.value.trim(), sids = pick.map(p => p.sid); if (job) hold = null; hide();
       try { const j = await move('meet', JSON.stringify({ topic: label, sids })); staff(false); dressed = ''; dress(); note(j.said); } catch (e) { oops(e); }
-    });
+    }, () => ({ kind: 'meet', title: topic.value.trim(), job: job && !job.free ? job.id : '', again: job ? job.again : undefined }));
     show(job ? 'A meeting about ' + job.id : 'Call a meeting', topic, el('div', 'm', 'Who comes? The first one leads.'), ol, t, out, row(el('span', 'sp'), btn('Never mind', hide), go)); paint(); topic.focus();
   }
   function minutes() {
@@ -553,7 +622,7 @@
     if (hold && hold.kind === 'job') { hold = null; handyAt = 0; dressed = ''; dress(); return note('Back on the board.'); }
     if (hold) return note('Your hands are full.');
     try { await full(); } catch (e) { return oops(e); }
-    const J = S.full.jobs, part = (name, list, fn) => { if (!list.length) return []; const ol = el('ol'); for (const j of list) { const b = btn('', () => fn(j)); b.append(el('b', '', j.id + ' '), el('span', 'm', j.app), el('div', '', j.title)); const li = el('li'); li.append(b); ol.append(li); } return [el('b', '', name), ol]; };
+    const J = S.full.jobs, part = (name, list, fn) => { if (!list.length) return []; const ol = el('ol'); for (const j of list) { const b = btn('', () => fn(j)); b.append(el('b', '', j.id + ' '), el('span', 'm', j.app), el('div', '', j.title)); const w = holders(j); if (w.length) b.append(el('div', 'm', '🟢 ' + w.map(q => q.label).join(', ') + (w.length > 1 ? ' have it' : ' has it'))); const li = el('li'); li.append(b); ol.append(li); } return [el('b', '', name), ol]; };
     show('The job board', !J.ok && el('p', 'err', 'The list does not answer right now. This is the last one.'),
       ...part('Take one down and carry it to somebody', J.list.filter(j => j.state !== 'yours'), j => { take({ kind: 'job', id: 'job:' + j.id, job: j }); hide(); note(`${j.id} is in your hands. Put it on somebody’s desk.`); }),
       ...part('Only you can do these (opens the task)', J.list.filter(j => j.state === 'yours'), j => { if (j.url) window.open(j.url, '_blank', 'noopener'); }), !J.list.length && el('p', '', 'Nothing on the board.'));
@@ -574,7 +643,7 @@
     const free = [...people.values()].filter(p => p.s.sendable && !p.leaving).sort((a, b) => (a.s.status === 'busy') - (b.s.status === 'busy')), who = el('select'); who.setAttribute('aria-label', 'Who goes'); for (const p of free) { const o = el('option', '', p.s.label + (p.s.status === 'busy' ? ' (working)' : '')); o.value = p.sid; who.append(o); }
     S.looked = S.racks.rev;
     show(r.name, !S.racks.ok && el('p', 'err', 'The status page does not answer right now. This is the last I know.'), ol, bad.length && free.length && el('div', 'm', 'Send somebody to look. You read the words before they go out.'),
-      row(bad.length && free.length && who, el('span', 'sp'), btn('Close', hide), bad.length && free.length && btn('Send them…', () => speak(people.get(who.value), RULES.lookAt(bad.map(i => i.name))), 'go')), out);
+      row(bad.length && free.length && who, el('span', 'sp'), btn('Close', hide), bad.length && free.length && btn('Send them…', () => speak(people.get(who.value), RULES.lookAt(bad.map(i => i.name)), 'look', 'Have a look at ' + bad.map(i => i.name).join(', ')), 'go')), out);
   }
   function closeDay() {
     const g = S.game; if (!g) return; if (g.closed) return note('Today is closed. See you tomorrow.');
@@ -638,12 +707,15 @@
     const c = S.asks[0] || S.needs[0], g = S.game; if (!g) return null;
     if (c && people.get(c.sid)) { const p = people.get(c.sid); return { x: p.x, z: p.z, text: p.s.label + ' wants a word' }; }
     if (downs().length) { const r = racks().find(k => k.items.some(i => i.state === 'down')); if (r && !(S.looked === S.racks.rev)) return { x: r.at.x, z: r.at.z, text: downs()[0].name + ' is down' }; }
+    const u = unseen(); if (u.length && !hold) return { x: 0.6, z: 3.1, text: u.length === 1 ? `${jobName(u[0])}: ${u[0].who[0].label} ${RULES.errand(u[0])}` : `${u.length} cards on the wall need a look` };
     if (hold && hold.kind === 'done') return { x: 11, z: 13.2, text: 'stamp it at your desk' };
     const t = [...trays()].map(([k, l]) => ({ x: k === 'you' ? 11 : DESKS[k].x + 0.6, z: k === 'you' ? 13.2 : DESKS[k].z, n: l.length, k })).sort((a, b) => Math.hypot(a.x - you.x, a.z - you.z) - Math.hypot(b.x - you.x, b.z - you.z))[0];
     if (t) return { x: t.x, z: t.z, text: `${t.n} finished ${t.n === 1 ? 'folder' : 'folders'}` + (t.k === 'you' ? ' on your desk' : '') };
     if (!g.lights.water) { const i = [0, 1, 2].filter(k => !wet.has(k)).sort((a, b) => Math.hypot(PLANTS[a][0] - you.x, PLANTS[a][1] - you.z) - Math.hypot(PLANTS[b][0] - you.x, PLANTS[b][1] - you.z))[0]; return { x: PLANTS[i][0], z: PLANTS[i][1], text: 'the plants need water' }; }
     return null;
   }
+  /** Cards that need a decision from you and that you haven't opened since: somebody stopped or left, or it is finished without a folder. */
+  const unseen = () => errands().filter(e => (['back', 'left', 'failed'].includes(e.state) || (e.state === 'done' && !(e.done.post && S.full && S.full.cards.some(c => c.id === e.done.post)))) && S.read.get(e.id) !== e.state);
   function endRound() { round = false; SND.good(); confetti(you.x + Math.sin(you.yaw) * 1.6, 1.7, you.z - Math.cos(you.yaw) * 1.6); note('That was your round. Everybody was heard, everything is seen. The rest of the day is yours.', 7000); }
 
   // ------------------------------------------------------------------ names over heads, hints, and the thing in your hand
@@ -738,6 +810,6 @@
 
   fetch('/api/config').then(r => r.json()).then(c => { S.owner = c.owner || 'boss'; if (c.owner) document.querySelector('#start b').textContent = 'Good to see you, ' + c.owner + '.'; }).catch(() => {});
   // Test hooks, and handy in the console.
-  window.floor = { S, SND, shoulder, you, people, racks, loadRacks, drawn: () => drawn, fresh() { handyAt = 0; }, happen, stop: nextStop, onRound: () => round, meeting, chairs: CHAIRS, begin, use, drop, things, hide, holding: () => hold, target: () => target && target.text, stand(x, z, yaw = 0, pitch = 0) { Object.assign(you, { x, z, yaw, pitch }); }, face(x, y, z) { you.yaw = Math.atan2(x - you.x, -(z - you.z)); you.pitch = Math.atan2(y - 1.62, Math.hypot(x - you.x, z - you.z)); }, blocked };
+  window.floor = { S, SND, shoulder, errands, card, you, people, racks, loadRacks, drawn: () => drawn, fresh() { handyAt = 0; }, happen, stop: nextStop, onRound: () => round, meeting, chairs: CHAIRS, begin, use, drop, things, hide, holding: () => hold, target: () => target && target.text, stand(x, z, yaw = 0, pitch = 0) { Object.assign(you, { x, z, yaw, pitch }); }, face(x, y, z) { you.yaw = Math.atan2(x - you.x, -(z - you.z)); you.pitch = Math.atan2(y - 1.62, Math.hypot(x - you.x, z - you.z)); }, blocked };
   poll(); requestAnimationFrame(frame);
 })();

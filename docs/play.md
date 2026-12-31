@@ -24,7 +24,7 @@
 
 The office's level follows everything ever earned, so shopping never lowers it. Each session gets a rank and up to four stars on its desk for what it finished and whom it helped, and whoever did the most today wears the crown. The shop sells things for the room; they are drawn in `static/play.js`.
 
-What was earned is counted from `posts.jsonl` and `sent.jsonl` at every start. Only your own moves are kept, in `game.json` in the data folder. Delete it to start the shop, the stamps and the closed days over.
+What was earned is counted from `posts.jsonl` and `sent.jsonl` at every start. Only your own moves are kept, in `game.json` in the data folder, and with them the cards of what you handed out. Delete it to start the shop, the stamps, the closed days and the cards over.
 
 ## The job board
 
@@ -36,6 +36,27 @@ Set `PARTY_LINE_JOBS` to a program of yours and *Play* gets a *Jobs* button. Par
 ```
 
 Only `id` and `title` are required. `state` is `yours` (only you can do it: a click opens `url`) or `open` (you can hand it to a session: that fills the message box with `say`, and you send it; a line is added that this hands over the work and is no yes to deleting, money, keys, access or anything public). A program that fails or takes more than 50 seconds leaves the last list up.
+
+Two more states don't show on the board and only help to follow a job: `doing` (somebody has begun) and `done` (finished lately).
+
+## What you handed out
+
+A job you give to somebody is followed until it is finished: on the green board in the [walk-in office](floor.md), and at the top of *Jobs* here. A card says who has it and one of these:
+
+![The green board with five cards, and one of them open: handed over, read, finished](screenshots/handed-out.png)
+
+| On the card | What Party Line knows |
+|---|---|
+| not read yet | the message is delivered, and the session hasn't taken it in |
+| at work | it was read, and the session is working |
+| waits for you | the session has a question or an open prompt |
+| reported back, has stopped | it was read, and the session is idle. What it said last stands on the card |
+| has left | the session has ended |
+| finished | a `done:` check-in names the job, or the jobs program says `done` |
+
+Only the last one says that the job itself is finished. "At work" means that the session is working, perhaps on something it had begun before. The message that hands a job over asks for a check-in with the job's name, so that its end is noticed.
+
+Stamping the finished folder takes its card down. You can take down any card yourself; nobody hears of it. Cards go by themselves two days after the end, and after two weeks in any case. Before a job goes to a second session, you see who has it already.
 
 ## Inside another app's page
 
