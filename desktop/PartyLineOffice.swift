@@ -9,7 +9,8 @@
 // pixel), holds the text size (View > Bigger Text), and adds a menu-bar phone with a menu and a global hotkey, Control-Option-P, that shows the office with the
 // message box open (or hides it). While the mouse is elsewhere it fades back (unless that is
 // switched off), and it comes back to full when a session needs you or messages you; it can ding
-// then too. Build with desktop/build.sh; install.sh does it.
+// then too. The walk-in office (floor.html) opens in a second window, an ordinary one with a title bar,
+// and the flat office steps aside while you are in there. Build with desktop/build.sh; install.sh does it.
 import Cocoa
 import WebKit
 import Carbon.HIToolbox
@@ -198,6 +199,130 @@ final class OfficeWebView: WKWebView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }   // one click, not two
 }
 
+/// The walk-in office's window. A key the page has no use for makes no noise.
+final class FloorPane: NSWindow {
+    override func noResponder(for eventSelector: Selector) {
+        if eventSelector != #selector(NSResponder.keyDown(with:)) { super.noResponder(for: eventSelector) }
+    }
+}
+
+/// The office in 3D (floor.html): walk in, and the flat office steps aside; close the window (or press "Flat
+/// office" in it), and it is back. The page lives only as long as the window, so afterwards it costs nothing.
+final class Floor: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate {
+    unowned let app: AppDelegate
+    let url = URL(string: "floor.html", relativeTo: officeURL)!.absoluteURL
+    var win: FloorPane?, web: OfficeWebView?
+    var retry: Timer?, officeWasUp = false
+    var mouseAsked = 0              // how often the page asked for the mouse (the self-test counts, and says no)
+    init(_ app: AppDelegate) { self.app = app }
+
+    var isOpen: Bool { win != nil }
+    var isKey: Bool { win?.isKeyWindow ?? false }
+    func isFloor(_ u: URL?) -> Bool {
+        guard let u = u else { return false }
+        return AppDelegate.sameServer(url, scheme: u.scheme, host: u.host, port: u.port) && u.path == url.path
+    }
+    func open() {
+        if isOpen { front(); return }
+        let room = (app.win.screen ?? NSScreen.main)?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let w = FloorPane(contentRect: NSRect(x: 0, y: 0, width: min(1180, room.width * 0.85), height: min(740, room.height * 0.85)),
+                          styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+        w.title = "Party Line: the walk-in office"
+        w.isReleasedWhenClosed = false
+        w.isRestorable = false
+        w.collectionBehavior = [.managed, .participatesInCycle, .fullScreenPrimary]
+        w.contentMinSize = NSSize(width: 560, height: 380)
+        w.backgroundColor = NSColor(srgbRed: 0.08, green: 0.07, blue: 0.06, alpha: 1)
+        w.setFrameOrigin(NSPoint(x: room.midX - w.frame.width / 2, y: room.midY - w.frame.height / 2))
+        if app.selfTest == nil { w.setFrameAutosaveName("floor") }     // where you left it, the next time
+        w.delegate = self
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .default()        // the same seats and settings as the flat office
+        let v = OfficeWebView(frame: w.contentLayoutRect, configuration: config)
+        v.navigationDelegate = self
+        v.uiDelegate = self
+        if #available(macOS 13.3, *) { v.isInspectable = true }
+        w.contentView = v
+        win = w
+        web = v
+        load()
+        app.outOfFullScreen { [self] in
+            officeWasUp = app.win.isVisible
+            app.stepAside()
+            front()
+        }
+    }
+    func front() {
+        guard let w = win else { return }
+        if w.isMiniaturized { w.deminiaturize(nil) }
+        if app.selfTest != nil { w.orderFrontRegardless(); return }   // (a self-test never takes the keyboard)
+        NSApp.activate(ignoringOtherApps: true)
+        w.makeKeyAndOrderFront(nil)
+        w.makeFirstResponder(web)
+    }
+    func close() { win?.performClose(nil) }
+    func windowWillClose(_ note: Notification) {
+        retry?.invalidate()
+        web?.stopLoading()
+        web?.navigationDelegate = nil
+        web?.uiDelegate = nil
+        win?.delegate = nil
+        win?.contentView = NSView()     // the page ends here, sound and all
+        web = nil
+        win = nil
+        if officeWasUp { app.show(compose: false) }
+    }
+    func load() {
+        retry?.invalidate()
+        var to = url
+        if app.selfTest != nil, var c = URLComponents(url: url, resolvingAgainstBaseURL: true) { c.query = "hr=13"; to = c.url ?? url }
+        web?.load(URLRequest(url: to, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10))
+    }
+    func offline(_ detail: String) {
+        web?.loadHTMLString(app.offlinePage("The walk-in office didn't open.", detail, path: nil, again: 5, zoom: 1), baseURL: nil)
+        retry?.invalidate()
+        retry = Timer.scheduledTimer(withTimeInterval: 5, repeats: false) { [weak self] _ in self?.load() }
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+                 decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        let to = action.request.url
+        if isFloor(to) || to?.scheme == "about" { decisionHandler(.allow); return }
+        decisionHandler(.cancel)
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self else { return }
+            if to?.scheme == "party-line-office" { if to?.host == "retry" { self.load() } else { self.close() } }
+            else if self.app.isOffice(to) { self.officeWasUp = true; self.close() }      // "Flat office"
+            else if let u = to, ["http", "https"].contains(u.scheme ?? "") { NSWorkspace.shared.open(u) }
+        }
+    }
+    func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse,
+                 decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+        guard response.isForMainFrame, let r = response.response as? HTTPURLResponse, !(200..<300).contains(r.statusCode) else { decisionHandler(.allow); return }
+        decisionHandler(.cancel)
+        DispatchQueue.main.async { [weak self] in self?.offline("\(serverAddress) said HTTP \(r.statusCode). The server may be out of date: run ./install.sh in the party-line folder again.") }
+    }
+    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+                 for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        if let u = action.request.url, ["http", "https"].contains(u.scheme ?? "") { NSWorkspace.shared.open(u) }
+        return nil
+    }
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        let e = error as NSError
+        if e.code == NSURLErrorCancelled || (e.domain == "WebKitErrorDomain" && e.code == 102) { return }    // turned away above
+        offline("Nothing answered at \(serverAddress).")
+    }
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { load() }
+    /// WebKit asks the app before a page may hold the mouse (to look around with it), and without an answer it is a
+    /// no. The question isn't in the public headers; where a macOS doesn't ask it, you look by dragging, as the page
+    /// does wherever it can't have the mouse. Escape always gives it back, and so does going to another app.
+    @objc(_webViewDidRequestPointerLock:completionHandler:)
+    func mayHoldMouse(_ webView: WKWebView, _ answer: @escaping (Bool) -> Void) {
+        mouseAsked += 1
+        answer(app.selfTest == nil)
+    }
+}
+
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMessageHandler, WKNavigationDelegate, WKUIDelegate, NSMenuDelegate, NSMenuItemValidation {
     static var shared: AppDelegate!
     /// The window the office is in now: `widget` while it is kept above other windows, else `desk`.
@@ -254,6 +379,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
     var unfolding = false           // small mode was given a size: the page is on its way back to the office
     var cardGrown = false           // the offline card made a smaller window bigger: not a size to remember
     var selfTest: SelfTest?
+    lazy var walkIn = Floor(self)   // the walk-in office
 
     func applicationDidFinishLaunching(_ note: Notification) {
         AppDelegate.shared = self
@@ -439,11 +565,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
     // ---------------------------------------------------------------- Dock and app switcher
     /// A click on the Dock icon brings the office up, hidden or not, with the keyboard.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        showFromSwitcher()
+        if walkIn.isOpen { walkIn.front() } else { showFromSwitcher() }
         return false
     }
     /// Command-Tab to it does the same. Not at launch: a login start keeps the office as it was left.
+    /// While you are in the walk-in office, that is the window you come back to.
     func applicationDidBecomeActive(_ note: Notification) {
+        if walkIn.isOpen { if walkIn.win?.isMiniaturized == true { walkIn.front() }; return }
         if Date().timeIntervalSince(launchedAt) > 3 && selfTest == nil && Date() > quietUntil { showFromSwitcher() }
     }
     func showFromSwitcher() {
@@ -502,6 +630,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
             }
             return
         }
+        if walkIn.isFloor(url) { decisionHandler(.cancel); DispatchQueue.main.async { self.walkIn.open() }; return }    // "Walk in"
         // Anything else (Party Line itself, a claude.ai session link) opens in the browser.
         if let u = url, ["http", "https"].contains(u.scheme ?? "") { NSWorkspace.shared.open(u) }
         decisionHandler(.cancel)
@@ -976,6 +1105,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
             setPageVisible(false)
         }
     }
+    /// Out of sight while you are in the walk-in office: not what "hidden" remembers for the next start.
+    func stepAside() {
+        win.orderOut(nil)
+        listWindow()
+        setPageVisible(false)
+    }
     /// Show the office and run a page call (office.compose(), office.find(), ...), taking the keyboard.
     func show(then call: String) {
         show(compose: false)
@@ -1079,6 +1214,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
         let toggle = item(win.isVisible ? "Hide the office" : "Show the office", #selector(toggleOffice), hotKeyOK ? "p" : "")
         if hotKeyOK { toggle.keyEquivalentModifierMask = [.control, .option] }
         menu.addItem(toggle)
+        menu.addItem(item(walkIn.isOpen ? "Leave the walk-in office" : "Walk in (3D)", #selector(toggleFloor)))
         menu.addItem(item("Message a session…", #selector(composeFromMenu)))
         menu.addItem(item("Message every session…", #selector(everyoneFromMenu)))
         menu.addItem(item("Find in history…", #selector(findFromMenu)))
@@ -1147,6 +1283,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
         show(compose: false)
         if !onTop { takeKeyboard() }   // an ordinary window comes to the front like one
     }
+    @objc func toggleFloor() { if walkIn.isOpen { walkIn.close() } else { walkIn.open() } }
     @objc func composeFromMenu() { show(compose: true) }
     @objc func everyoneFromMenu() { show(then: "everyone()") }
     @objc func findFromMenu() { show(then: "find()") }
@@ -1206,6 +1343,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         guard win != nil else { return true }
         switch menuItem.action {
+        case #selector(toggleFloor): menuItem.title = walkIn.isOpen ? "Leave the walk-in office" : "Walk in (3D)"
+        case #selector(biggerText), #selector(smallerText), #selector(actualText):
+            if walkIn.isKey { return false }     // the flat office's
+            if menuItem.action == #selector(biggerText) { return textSteps.contains { $0 > shownText + 0.01 && $0 <= textRoom } }
+            if menuItem.action == #selector(smallerText) { return shownText > 1 }
         case #selector(toggleOffice):
             if menuItem.menu !== statusItem?.menu {
                 menuItem.title = (win.isVisible ? "Hide the office" : "Show the office") + (hotKeyOK ? " (Control-Option-P)" : "")
@@ -1215,10 +1357,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
             menuItem.state = onTop || everyDesktop ? .on : .off
             return !onTop
         case #selector(setSize(_:)), #selector(moveToCorner(_:)): return !fullScreen
-        case #selector(biggerText): return textSteps.contains { $0 > shownText + 0.01 && $0 <= textRoom }
-        case #selector(smallerText): return shownText > 1
         case #selector(hideApp): return NSApp.isActive   // not for Command-H typed in the widget while another app is the active one
-        case #selector(closeWindow): return win.isVisible || win.isMiniaturized
+        case #selector(closeWindow):
+            menuItem.title = walkIn.isKey ? "Leave the walk-in office" : "Hide the office"
+            return walkIn.isKey || win.isVisible || win.isMiniaturized
         default: break
         }
         return true
@@ -1271,9 +1413,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
             DispatchQueue.main.async { done(cfg, http != nil) }
         }.resume()
     }
-    @objc func reload() { load() }
+    @objc func reload() { if walkIn.isKey { walkIn.load() } else { load() } }
     @objc func quit() { NSApp.terminate(nil) }
-    @objc func closeWindow() { hide() }
+    @objc func closeWindow() { if walkIn.isKey { walkIn.close() } else { hide() } }
     @objc func hideApp() { NSApp.hide(nil) }
 
     func registerHotKey() {
@@ -1307,6 +1449,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
         appMenu.addItem(.separator())
         // the title follows the window (validateMenuItem); the hotkey is shown in it, not bound twice
         appMenu.addItem(item("Show the office", #selector(toggleOffice)))
+        appMenu.addItem(item("Walk in (3D)", #selector(toggleFloor)))
         appMenu.addItem(item("Open the chatroom in the browser", #selector(openRoom)))
         appMenu.addItem(.separator())
         appMenu.addItem(item("Hide Party Line Office", #selector(hideApp), "h"))
@@ -1374,6 +1517,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
 ///   screens     takes the window to a screen with other pixels (Retina or not) for a moment
 ///   window      the two kinds of window: switching without a reload, sizes given from outside, text size,
 ///               minimizing, a page with taller art, the menu bar with the line down
+///   floor       the walk-in office: opens from the flat one, everybody walks for a while and the page still
+///               answers, back to the flat one (its window is on the screen for some 20 seconds)
 ///   fullscreen  full screen and back (it takes the whole screen for a few seconds, so ask first)
 /// It never takes the keyboard. The log and the pictures go to PARTY_LINE_DATA (selftest.log, selftest-*.png).
 final class SelfTest {
@@ -1639,6 +1784,7 @@ final class SelfTest {
             shot("end")
         }
         if modes.contains("window") { windowTest() }
+        if modes.contains("floor") { floorTest() }
         if modes.contains("fullscreen") { fullScreenTest() }
         if modes.contains("screens"), let other = NSScreen.screens.first(where: { $0.backingScaleFactor != a.backing }) {
             var home = NSRect.zero
@@ -1909,6 +2055,68 @@ final class SelfTest {
         settled()
         checkRest("the office again")
         step { [unowned self] in self.check(!a.fullScreen && a.win.frame.size == before.size, "as it was: \(SelfTest.fmt(before)) -> \(SelfTest.fmt(a.win.frame))") }
+    }
+    func floorTest() {
+        let a = app
+        func onFloor(_ key: String, _ code: String) {     // an answer within 4 seconds, or the page hangs
+            queue.append { [unowned self] done in
+                var over = false
+                self.answers[key] = nil
+                guard let w = a.walkIn.web else { self.say("   no page for \(key)"); done(); return }
+                w.evaluateJavaScript(code) { r, e in
+                    if over { return }
+                    over = true
+                    self.answers[key] = r
+                    if let e = e { self.say("   page error for \(key): \(e.localizedDescription)") }
+                    done()
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 4) { if !over { over = true; self.say("   the page doesn't answer: \(key)"); done() } }
+            }
+        }
+        step { [unowned self] in self.phase("the walk-in office"); a.js("location.href = 'floor.html'") }
+        wait(3)
+        step { [unowned self] in
+            let w = a.walkIn.win
+            self.check(w != nil && w!.isVisible && w!.level == .normal && w!.styleMask.contains(.titled) && w!.collectionBehavior.contains(.fullScreenPrimary),
+                       "Walk in opens a window of its own: \(w.map { SelfTest.fmt($0.frame) } ?? "none")")
+            self.check(!a.win.isVisible && !defaults.bool(forKey: "hidden"), "the flat office stepped aside, and isn't remembered as hidden")
+        }
+        onFloor("people", "floor.people.size")
+        onFloor("in", "document.querySelector('#go').click(); document.querySelector('#start').hidden")
+        wait(0.5)
+        step { [unowned self] in
+            self.check((self.answers["people"] as? Int ?? 0) > 1 && self.answers["in"] as? Bool == true, "\(self.answers["people"] ?? "no") people are in, and so are you")
+            self.say("   the page asked for the mouse \(a.walkIn.mouseAsked) times (told no: this is a test)")
+        }
+        onFloor("go", """
+            window.walked = 0; setInterval(() => { const f = [...floor.people.values()].filter(p => p.desk >= 0 && p.sits), a = f[Math.random() * f.length | 0], c = f[Math.random() * f.length | 0];
+            if (a && a !== c) floor.happen({ kind: 'peer', from: { sid: a.sid }, to: [{ sid: c.sid }], text: 'hi' });
+            for (const p of floor.people.values()) if (p.errand && p.errand.until) p.errand.until = Date.now() - 1; }, 100);
+            let seen = floor.drawn(); setInterval(() => { const d = floor.drawn(); walked += (d - seen) * [...floor.people.values()].filter(p => p.path.length).length; seen = d }, 50); 1
+            """)
+        for i in 1...6 { wait(2); onFloor("walked\(i)", "walked") }
+        step { [unowned self] in
+            let n = self.answers["walked6"] as? Int ?? -1
+            self.check(n > 300, "everybody walks and the page still answers (\(n) pictures of somebody walking)")
+        }
+        queue.append { [unowned self] done in
+            guard let w = a.walkIn.web, self.answers["walked6"] != nil else { self.say("   no picture: the page hangs"); done(); return }
+            w.takeSnapshot(with: nil) { image, _ in
+                let path = dataDir + "/selftest-floor.png"
+                if let t = image?.tiffRepresentation, let r = NSBitmapImageRep(data: t), let png = r.representation(using: .png, properties: [:]) { try? png.write(to: URL(fileURLWithPath: path)); self.say("picture " + path) }
+                done()
+            }
+        }
+        onFloor("back", "document.querySelector('#flat').click(); 1")
+        wait(1)
+        step { [unowned self] in self.check(!a.walkIn.isOpen && a.walkIn.web == nil && a.win.isVisible, "Flat office: the 3D page is gone, the flat one is back") }
+        settled()
+        checkRest("after the walk")
+        step { a.toggleFloor() }
+        wait(1)
+        step { [unowned self] in self.check(a.walkIn.isOpen && !a.win.isVisible, "the menu opens it, too"); a.toggleFloor() }
+        wait(0.5)
+        step { [unowned self] in self.check(!a.walkIn.isOpen && a.win.isVisible, "and closes it") }
     }
     /// Counts the page's animation frames from here on: the drawing loop asks for one each frame it draws.
     func countFrames() {

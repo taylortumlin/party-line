@@ -63,7 +63,7 @@ The same room drawn as a tiny pixel-art office, at http://127.0.0.1:8796/office.
 - The running chat under the room, toasts when a session needs you, a message box, search and the digest are all one click or key away (**N** message, **E** everyone, **F** find, **D** digest, **S** sound).
 - **Walk in** (**W**): the same office in 3D, on your own feet. Take a job off the board and carry it to somebody's desk, talk to whoever has a hand up, stamp what is finished, bring coffee. See [docs/floor.md](docs/floor.md).
 - **Play** (**P**) makes a small game of it. Answer who waits on you with a patch cord, go through finished work card by card, hand out jobs, water the plants, and furnish the room. Every coin is work that really happened; there are no timers and no streaks. See [docs/play.md](docs/play.md).
-- The Mac app adds a menu-bar phone with a count of sessions waiting on you, a Dock badge, **Control-Option-P** to show the office with the message box open, fading when the mouse is away, and snap-to-pixel resizing.
+- The Mac app adds a menu-bar phone with a count of sessions waiting on you, a Dock badge, **Control-Option-P** to show the office with the message box open, fading when the mouse is away, and snap-to-pixel resizing. *Walk in* opens the 3D office in a window of its own.
 
 The full tour, every animation and every menu item, is in [docs/office.md](docs/office.md).
 

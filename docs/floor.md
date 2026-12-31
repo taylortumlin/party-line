@@ -1,6 +1,6 @@
 # The floor: the office on your own feet
 
-http://127.0.0.1:8796/floor.html, or *Walk in* (**W**) in the flat office. The same room, the same people and the same game as in [play.md](play.md), seen with your own eyes. You are the boss, and you begin behind your desk.
+http://127.0.0.1:8796/floor.html, or *Walk in* (**W**) in the flat office; the Mac app opens it in a window of its own (*Walk in (3D)* in the menu-bar phone, too). The same room, the same people and the same game as in [play.md](play.md), seen with your own eyes. You are the boss, and you begin behind your desk.
 
 ![Three sessions wait in front of the boss's desk](screenshots/floor.png)
 
@@ -49,4 +49,4 @@ What stands on a screen comes from `GET /api/screen?sid=…`, out of the end of 
 
 `static/world.js` is the 3D part: coloured boxes, up to ten lights, WebGL 1, no library, drawn small and scaled up. `static/floor.js` is the room and everything in it. `static/rules.js` holds what an answer, a job and an invitation may say, for both offices. Who sits in the meeting stands in `game.json`, so a phone and the Mac show the same room. In the page's console, `floor.stand(x, z, yaw)`, `floor.face(x, y, z)`, `floor.use()` and `floor.things()` move you about; `?hr=22` sets the hour, `?nolock` leaves the mouse free, `?px=2` sets the size of a pixel.
 
-The page draws 60 pictures a second at most while you walk or look about, 30 while others move, about 8 when all is quiet, and none while it is hidden, so an open page doesn't keep the computer busy. With reduced motion nobody bobs, and people appear at their desks instead of walking there.
+The page draws 60 pictures a second at most while you walk or look about, 30 while others move, about 8 when all is quiet, and none while it is hidden, so an open page doesn't keep the computer busy. With reduced motion nobody bobs, and people appear at their desks instead of walking there. If the computer takes the graphics away (after a sleep, say), the page begins again once they are back.

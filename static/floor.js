@@ -5,7 +5,7 @@
    office. Nothing is sent to a session without a button that says so. */
 (function () {
   'use strict';
-  const { World, Boxes, place } = window.partyWorld, RULES = window.partyRules, SND = window.partySound;
+  const { World, Boxes, place, stride } = window.partyWorld, RULES = window.partyRules, SND = window.partySound;
   const $ = id => document.getElementById(id), now = () => Date.now();
   const Q = new URLSearchParams(location.search), CALM = matchMedia('(prefers-reduced-motion: reduce)').matches;
   let TOKEN = (document.querySelector('meta[name="party-token"]') || {}).content || '';
@@ -284,12 +284,7 @@
   const notices = p => playing && Math.hypot(you.x - p.x, you.z - p.z) < 2.6 && !(p.sits && p.desk >= 0 && p.meet < 0 && you.z < p.z + 0.35);
   function walkPeople(dt) {
     for (const p of [...people.values()]) {
-      let left = dt * 1.9; const steps = p.step;
-      while (p.path.length && left > 0) {
-        const [x, z] = p.path[0], dx = x - p.x, dz = z - p.z, d = Math.hypot(dx, dz);
-        if (d < 0.02) { p.path.shift(); continue; }
-        const k = Math.min(1, left / d); p.x += dx * k; p.z += dz * k; p.step += d * k; left -= d * k; p.yaw = Math.atan2(dx, dz);
-      }
+      const steps = p.step; stride(p, dt * 1.9);
       if (Math.floor(steps / 0.7) !== Math.floor(p.step / 0.7)) SND.step(p.x, p.z, p.x > SR.x0 && p.z < SR.z1);
       if (!p.path.length && !p.sits && p.goal) { if (p.goal.out) { SND.door(DOOR.x, DOOR.z); for (const m of Object.values(p.meshes)) world.drop(m); people.delete(p.sid); continue; } p.x = p.goal.x; p.z = p.goal.z; p.y = p.goal.y || 0; p.yaw = p.goal.yaw; p.sits = !p.goal.stand; if (!p.sits) p.goal = null; if (p.errand) arrive(p); }
       if (p.errand && p.errand.until && now() > p.errand.until) go(p, spotFor(p));

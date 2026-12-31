@@ -43,6 +43,9 @@ void main(){
       this.cv = canvas;
       const gl = this.gl = canvas.getContext('webgl', { antialias: false, alpha: false, powerPreference: 'low-power' });
       if (!gl) throw new Error('This browser has no WebGL.');
+      // The graphics can be taken away (the computer slept, the graphics process fell over). Everything drawn so far is
+      // gone then: begin again once they are back, instead of staying black.
+      canvas.addEventListener('webglcontextlost', e => e.preventDefault()); canvas.addEventListener('webglcontextrestored', () => location.reload());
       const sh = (t, s) => { const o = gl.createShader(t); gl.shaderSource(o, s); gl.compileShader(o); if (!gl.getShaderParameter(o, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(o)); return o; };
       const p = this.p = gl.createProgram();
       gl.attachShader(p, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(p, sh(gl.FRAGMENT_SHADER, FS)); gl.linkProgram(p);
@@ -88,5 +91,15 @@ void main(){
     ray(sx, sy) { const a = (sx * 2 - 1) * this.half[0], b = (1 - sy * 2) * this.half[1], v = [0, 1, 2].map(i => this.fwd[i] + this.right[i] * a + this.up[i] * b), n = Math.hypot(...v); return v.map(k => k / n); }
   }
   const IDENTITY = place(0, 0, 0);
-  window.partyWorld = { World, Boxes, place };
+  /** Goes `left` metres along p.path. Every turn of the loop either reaches a corner or is the last one, so it ends
+      whatever the numbers round to. (Taking away what was walked, until nothing is left, can go on for ever.) */
+  const stride = (p, left) => {
+    while (p.path.length && left > 0) {
+      const [x, z] = p.path[0], dx = x - p.x, dz = z - p.z, d = Math.hypot(dx, dz);
+      if (d > 0.02) p.yaw = Math.atan2(dx, dz);
+      if (d > left) { p.x += dx * left / d; p.z += dz * left / d; p.step += left; return; }
+      p.x = x; p.z = z; p.step += d; left -= d; p.path.shift();
+    }
+  };
+  window.partyWorld = { World, Boxes, place, stride };
 })();
