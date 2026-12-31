@@ -2150,21 +2150,33 @@ final class SelfTest {
         page("go", "(() => { const r = document.querySelector('#go').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2] })()")
         click("go")
         page("held", held)
-        page("yaw", "floor.you.yaw")
+        page("yaw", "window.came = []; addEventListener('pointermove', e => { const l = e.getCoalescedEvents(); came.push([l.length, e.movementX, l.reduce((s, q) => s + q.movementX, 0)]) }, true); floor.you.yaw")
         step { [unowned self] in
             self.check(self.answers["held"] as? Int == 1, "a click on \u{201C}Just walk in\u{201D} gives the page the mouse (asked \(a.walkIn.mouseAsked) times)")
-            guard let v = a.walkIn.web, let here = CGEvent(source: nil)?.location else { return }
-            for _ in 0..<10 {
-                guard let c = CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: here, mouseButton: .left) else { continue }
-                c.setIntegerValueField(.mouseEventDeltaX, value: 30)
-                if let e = NSEvent(cgEvent: c) { v.mouseMoved(with: e) }
+            // Movements in the middle of our window, as the real ones are while the pointer is held there: made for the
+            // window first, then given their distance, which only a CGEvent can carry. 125 a second, like a mouse:
+            // WebKit melts those that come at once into one.
+            guard let v = a.walkIn.web, let w = a.walkIn.win else { return }
+            let mid = v.convert(NSPoint(x: v.bounds.midX, y: v.bounds.midY), to: nil)
+            // WebKit has a helper of its own that AppKit tells about movements; the view itself passes them by.
+            let to = v.trackingAreas.filter { $0.options.contains(.mouseMoved) }.compactMap { $0.owner as? NSObject }.first { $0.responds(to: #selector(NSResponder.mouseMoved(with:))) } ?? v
+            var left = 100
+            Timer.scheduledTimer(withTimeInterval: 0.008, repeats: true) { t in
+                left -= 1
+                if left <= 0 { t.invalidate() }
+                guard let c = NSEvent.mouseEvent(with: .mouseMoved, location: mid, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber,
+                                                 context: nil, eventNumber: 0, clickCount: 0, pressure: 0)?.cgEvent else { return }
+                c.setIntegerValueField(.mouseEventDeltaX, value: 3)
+                if let e = NSEvent(cgEvent: c) { to.perform(#selector(NSResponder.mouseMoved(with:)), with: e) }
             }
         }
-        wait(0.5)
+        wait(1.5)
         page("yaw2", "floor.you.yaw")
+        page("came", "came.length + ' events with ' + came.reduce((a, b) => a + b[0], 0) + ' movements, ' + came.reduce((a, b) => a + b[1], 0) + ' points in the events, ' + came.reduce((a, b) => a + b[2], 0) + ' in their lists'")
         step { [unowned self] in
+            self.say("   the page heard \(self.answers["came"] ?? "nothing") (100 and 300 were sent)")
             let d = (self.answers["yaw2"] as? Double ?? 0) - (self.answers["yaw"] as? Double ?? 0)
-            self.check(d > 0.3 && d < 1.2, String(format: "300 points to the right turn the view by %.2f (0.69 expected)", d))
+            self.check(abs(d - 0.69) < 0.1, String(format: "300 points to the right turn the view by %.2f (0.69 expected)", d))
             if let w = a.walkIn.win, let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber,
                                                              context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53) { w.sendEvent(e) }
         }

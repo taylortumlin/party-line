@@ -85,4 +85,5 @@ Each animation is a real event:
   - `screens`: a visit to a screen with other pixels.
   - `window`: the two kinds of window and the switch between them, sizes given from outside, text size, minimizing, the menu bar and the window when the server is away.
   - `floor`: the walk-in office opens from the flat one, everybody walks about while the page has to keep answering, and back again (some 20 seconds, with its window on the screen; it asks for the mouse and is told no)
+  - `mouse`: the walk-in office holds the mouse, the view turns as far as it should, Escape gives it back. The one test that takes the keyboard and the pointer, for some ten seconds.
   - `fullscreen`: full screen and back. It takes over the screen for a few seconds.

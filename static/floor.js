@@ -685,7 +685,10 @@
     if (e.code === 'KeyE' || e.code === 'Enter' || e.code === 'Space') { e.preventDefault(); use(); } else if (e.code === 'KeyQ') drop(); else if (e.code === 'KeyM') note(sound() ? 'Sound on.' : 'Sound off.', 1500);
   });
   addEventListener('keyup', e => keys.delete(e.code)); addEventListener('blur', () => keys.clear());
-  $('cv').addEventListener('mousemove', e => { if (locked()) look(e.movementX * 0.0023, e.movementY * 0.0023); else { mouse = [e.clientX / innerWidth, e.clientY / innerHeight]; if (drag) { drag.far += Math.abs(e.movementX) + Math.abs(e.movementY); look(-e.movementX * 0.004, -e.movementY * 0.004); } } });
+  /** How far the mouse went since the last event. A page gets one event for each picture, and WebKit (Safari, the Mac
+      app) tells only the last bit of the way in it: half of it is lost with an ordinary mouse. The rest is in the list. */
+  const went = e => { const l = e.getCoalescedEvents ? e.getCoalescedEvents() : []; return l.length > 1 ? [l.reduce((s, q) => s + q.movementX, 0), l.reduce((s, q) => s + q.movementY, 0)] : [e.movementX, e.movementY]; };
+  $('cv').addEventListener('pointermove', e => { if (e.pointerType !== 'mouse') return; const [mx, my] = went(e); if (locked()) look(mx * 0.0023, my * 0.0023); else { mouse = [e.clientX / innerWidth, e.clientY / innerHeight]; if (drag) { drag.far += Math.abs(mx) + Math.abs(my); look(-mx * 0.004, -my * 0.004); } } });
   $('cv').addEventListener('mousedown', e => { if (!playing || touch || e.button) return; if (locked()) use(); else drag = { far: 0 }; });
   addEventListener('mouseup', () => { if (!drag) return; const d = drag; drag = null; if (d.far < 5 && playing && !box.open) { if (aimNow()) use(); else lock(); } });
   // a phone: the left half walks, the right half looks, a tap uses

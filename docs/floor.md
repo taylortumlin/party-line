@@ -45,6 +45,8 @@ Your steps, keys near somebody at work, a voice without words when somebody spea
 
 ## For whoever works on it
 
+Looking about counts every movement of the mouse, also those that WebKit (Safari and the Mac app) keeps back: it sends one event for each picture with only the last bit of the way in it, and the others in `getCoalescedEvents()`. Without them the view turned half as far as the hand. `PARTY_LINE_OFFICE_SELFTEST=mouse` checks it in the Mac app; it holds the mouse for some seconds.
+
 What stands on a screen comes from `GET /api/screen?sid=…`, out of the end of the session's transcript. Commands, file contents and results never leave the server, because they can hold a password: a step is told by its own description, a file's name, a web page's host, or the name of a program from a fixed list (`step_words` in `server.py`). `static/sound.js` makes the sounds; `floor.SND.played` counts them.
 
 
