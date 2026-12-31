@@ -255,7 +255,7 @@ final class Floor: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDelegat
     func front() {
         guard let w = win else { return }
         if w.isMiniaturized { w.deminiaturize(nil) }
-        if app.selfTest != nil { w.orderFrontRegardless(); return }   // (a self-test never takes the keyboard)
+        if let t = app.selfTest, !t.takesMouse { w.orderFrontRegardless(); return }   // (a self-test never takes the keyboard, but for the one that has to)
         NSApp.activate(ignoringOtherApps: true)
         w.makeKeyAndOrderFront(nil)
         w.makeFirstResponder(web)
@@ -319,7 +319,7 @@ final class Floor: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDelegat
     @objc(_webViewDidRequestPointerLock:completionHandler:)
     func mayHoldMouse(_ webView: WKWebView, _ answer: @escaping (Bool) -> Void) {
         mouseAsked += 1
-        answer(app.selfTest == nil)
+        answer(app.selfTest?.takesMouse ?? true)
     }
 }
 
@@ -1519,11 +1519,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
 ///               minimizing, a page with taller art, the menu bar with the line down
 ///   floor       the walk-in office: opens from the flat one, everybody walks for a while and the page still
 ///               answers, back to the flat one (its window is on the screen for some 20 seconds)
+///   mouse       the walk-in office holds the mouse, the view turns with it, Escape gives it back. It takes
+///               the keyboard and holds the pointer for some seconds, so ask first, or run it when nobody is there
 ///   fullscreen  full screen and back (it takes the whole screen for a few seconds, so ask first)
-/// It never takes the keyboard. The log and the pictures go to PARTY_LINE_DATA (selftest.log, selftest-*.png).
+/// Except for `mouse` it never takes the keyboard. The log and the pictures go to PARTY_LINE_DATA (selftest.log, selftest-*.png).
 final class SelfTest {
     unowned let app: AppDelegate
     let modes: Set<String>
+    var takesMouse: Bool { modes.contains("mouse") }
     let t0 = CACurrentMediaTime()
     var out: FileHandle?
     var started = false, fails = 0, shots = 0
@@ -1785,6 +1788,7 @@ final class SelfTest {
         }
         if modes.contains("window") { windowTest() }
         if modes.contains("floor") { floorTest() }
+        if modes.contains("mouse") { mouseTest() }
         if modes.contains("fullscreen") { fullScreenTest() }
         if modes.contains("screens"), let other = NSScreen.screens.first(where: { $0.backingScaleFactor != a.backing }) {
             var home = NSRect.zero
@@ -2117,6 +2121,63 @@ final class SelfTest {
         step { [unowned self] in self.check(a.walkIn.isOpen && !a.win.isVisible, "the menu opens it, too"); a.toggleFloor() }
         wait(0.5)
         step { [unowned self] in self.check(!a.walkIn.isOpen && a.win.isVisible, "and closes it") }
+    }
+    /// Made-up events, handed to our own window the way AppKit hands over real ones. Nothing is sent to other apps.
+    func mouseTest() {
+        let a = app, last = NSWorkspace.shared.frontmostApplication
+        func page(_ key: String, _ code: String) {
+            queue.append { [unowned self] done in
+                self.answers[key] = nil
+                guard let w = a.walkIn.web else { done(); return }
+                w.evaluateJavaScript(code) { r, _ in self.answers[key] = r; done() }
+            }
+        }
+        func click(_ key: String) {      // where the page said, in its own pixels from the upper left corner
+            step { [unowned self] in
+                guard let w = a.walkIn.win, let v = a.walkIn.web, let p = self.answers[key] as? [Double], p.count == 2 else { self.say("   nowhere to click: \(key)"); return }
+                let at = v.convert(NSPoint(x: p[0], y: v.isFlipped ? p[1] : v.bounds.height - p[1]), to: nil)
+                for kind in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                    if let e = NSEvent.mouseEvent(with: kind, location: at, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber,
+                                                  context: nil, eventNumber: 0, clickCount: 1, pressure: kind == .leftMouseDown ? 1 : 0) { w.sendEvent(e) }
+                }
+            }
+            wait(0.8)
+        }
+        let held = "document.pointerLockElement ? 1 : 0"
+        step { [unowned self] in self.phase("the mouse in the walk-in office"); a.toggleFloor() }
+        wait(3)
+        step { [unowned self] in self.check(NSApp.isActive && a.walkIn.isKey, "its window has the keyboard") }
+        page("go", "(() => { const r = document.querySelector('#go').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2] })()")
+        click("go")
+        page("held", held)
+        page("yaw", "floor.you.yaw")
+        step { [unowned self] in
+            self.check(self.answers["held"] as? Int == 1, "a click on \u{201C}Just walk in\u{201D} gives the page the mouse (asked \(a.walkIn.mouseAsked) times)")
+            guard let v = a.walkIn.web, let here = CGEvent(source: nil)?.location else { return }
+            for _ in 0..<10 {
+                guard let c = CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: here, mouseButton: .left) else { continue }
+                c.setIntegerValueField(.mouseEventDeltaX, value: 30)
+                if let e = NSEvent(cgEvent: c) { v.mouseMoved(with: e) }
+            }
+        }
+        wait(0.5)
+        page("yaw2", "floor.you.yaw")
+        step { [unowned self] in
+            let d = (self.answers["yaw2"] as? Double ?? 0) - (self.answers["yaw"] as? Double ?? 0)
+            self.check(d > 0.3 && d < 1.2, String(format: "300 points to the right turn the view by %.2f (0.69 expected)", d))
+            if let w = a.walkIn.win, let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber,
+                                                             context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53) { w.sendEvent(e) }
+        }
+        wait(0.6)
+        page("free", held)
+        step { [unowned self] in self.check(self.answers["free"] as? Int == 0, "Escape gives the mouse back") }
+        page("mid", "(() => { floor.stand(10, 14.9, 0, 1.1); floor.fresh(); return [innerWidth / 2, innerHeight / 2] })()")
+        wait(1.5)                        // (after Escape a page has to wait a moment before it may ask again)
+        click("mid")
+        page("again", held)
+        step { [unowned self] in self.check(self.answers["again"] as? Int == 1, "a click into the room takes it again"); a.toggleFloor() }
+        wait(0.5)
+        step { [unowned self] in self.check(!a.walkIn.isOpen, "closed, and the mouse is free"); last?.activate(options: []) }
     }
     /// Counts the page's animation frames from here on: the drawing loop asks for one each frame it draws.
     func countFrames() {

@@ -117,7 +117,7 @@
   }
 
   // ------------------------------------------------------------------ the switchboard: answer who waits
-  const RULES = window.partyRules, JACKS = RULES.answers;   // rules.js: what an answer may say
+  const RULES = window.partyRules;   // rules.js: what an answer may say
   const NS = 'http://www.w3.org/2000/svg';
   K.dlg.call = (d, box, links, first) => {
     const list = calls();
@@ -156,7 +156,7 @@
     svg.append(cord, shine); svg.setAttribute('aria-hidden', 'true'); cord.setAttribute('class', 'cord'); shine.setAttribute('class', 'shine');
     let pick = null, at = null;
     const go = btn('Connect', 'go', send); go.disabled = true;
-    const jacks = JACKS.map(([name, text]) => {
+    const jacks = RULES.answers(c.text).map(([name, text]) => {
       const j = el('button', 'jack'); j.type = 'button'; j._text = text; j.title = 'Sends: ' + text;
       j.append(el('i', 'hole'), el('span', '', name)); j.setAttribute('aria-pressed', 'false');
       j.addEventListener('click', () => put(j)); row.appendChild(j); return j;

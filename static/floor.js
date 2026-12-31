@@ -477,7 +477,7 @@
       const r = row(), reach = el('div', 'm', RULES.reach); reach.append(ask.link ? link('answer in the session', ask.link) : document.createTextNode('answer in the session.'));
       let pick = '';
       const send = sender('Say it', [p], () => pick, out, () => { S.asks = S.asks.filter(a => a.sid !== p.sid); words(p, 'Got it, boss.'); hide(); }); send.disabled = true;
-      for (const [name, text] of RULES.answers) r.append(btn(name, () => { pick = text; send.disabled = false; out.className = 'm'; out.textContent = 'You will say: “' + text + '”'; send.focus(); }));
+      for (const [name, text] of RULES.answers(ask.text)) r.append(btn(name, () => { pick = text; send.disabled = false; out.className = 'm'; out.textContent = 'You will say: “' + text + '”'; send.focus(); }));
       return show(p.s.label + ' asks you', head, paper, r, reach, out, row(btn('In your own words…', () => speak(p)), btn('Not now', async () => { try { await move('hush', p.sid + ':' + ask.since); S.asks = S.asks.filter(a => a.sid !== p.sid); hide(); } catch (e) { oops(e); } }), el('span', 'sp'), send));
     }
     show(p.s.label, head, el('div', 'paper', says ? '“' + says + '”' + '\n' + ago(p.s.checkin.ts) : 'Has not said yet what this is about.'),

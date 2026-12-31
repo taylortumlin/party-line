@@ -14,7 +14,14 @@
     /** The invitation to a meeting: who is in it, who leads, and how they keep out of each other's way. */
     meeting: (topic, people, job) => `A meeting about ${job ? job.id + ': ' : ''}${topic}. In it: ${names(people)}. ${people[0]} leads: split the work so that no two of you do the same thing, and say on the board who does what (party-line checkin). Write to each other directly. ${people[0]} tells me what came out.${job && job.say ? ' About the job: ' + job.say : ''}${job ? named(job, people[0] + ' says it') : ''}` + JOB,
 
-    answers: [['Yes', 'Yes, go ahead.' + REACH], ['No', 'No, hold off.'], ['You decide', 'Use your best judgment.' + REACH], ['Tell me more', 'Tell me more before I answer.']],
+    // "Yes, go ahead" is an answer to "Should I …?", not to "Does it work?". And whoever asked several things, or asked
+    // a while ago, hears which question is meant.
+    answers: said => {
+      const all = String(said || '').replace(/[*`#]+/g, '').replace(/([.!?]["'”’)\]]*)\s+/g, '$1\n').split('\n').map(x => x.trim()).filter(x => /\?["'”’)\]]*$/.test(x)), q = all[all.length - 1] || '';
+      const may = !q || /\b(should|shall|may|can|could) (i|we)\b|\bwant me to\b|\blike me to\b|\b(ok|okay|fine|all right|ready|good) (to|if|for me)\b|\bmind if\b|\bgo ahead\b/i.test(q);
+      const to = q ? ` (To your question “${q.length > 200 ? '…' + q.slice(-199).trim() : q}”)` : '';
+      return [['Yes', (may ? 'Yes, go ahead.' : 'Yes.') + to + REACH], ['No', (may ? 'No, hold off.' : 'No.') + to], ['You decide', 'Use your best judgment.' + to + REACH], ['Tell me more', 'Tell me more before I answer.' + to]];
+    },
     reach: 'Counts for ordinary work. Deleting, money, keys, access or anything public: ',
     // A job handed over is work, not a yes to everything in it.
     handOver: j => (j.say || `Please take on ${j.id}: ${j.title}${j.app ? ' (' + j.app + ')' : ''}. If you are in the middle of something else, finish that first.`) + named(j, 'say it') + JOB,

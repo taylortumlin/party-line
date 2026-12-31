@@ -1,16 +1,16 @@
-"""The walk-in office: people walk along their path and always arrive. Runs static/world.js in the JavaScript that comes
-with macOS (osascript), so it needs nothing installed."""
+"""The walk-in office: people walk along their path and always arrive, and a quick answer says what it answers. Runs
+static/world.js and rules.js in the JavaScript that comes with macOS (osascript), so it needs nothing installed."""
 import json
 import shutil
 import subprocess
 import unittest
 from pathlib import Path
 
-WORLD = Path(__file__).resolve().parent.parent / "static" / "world.js"
+STATIC = Path(__file__).resolve().parent.parent / "static"
 
 
 def run_js(code):
-    src = "var window = {};\n" + WORLD.read_text() + "\nvar stride = window.partyWorld.stride;\nJSON.stringify((function () {" + code + "})())"
+    src = "var window = {};\n" + (STATIC / "world.js").read_text() + (STATIC / "rules.js").read_text() + "\nvar stride = window.partyWorld.stride, RULES = window.partyRules;\nJSON.stringify((function () {" + code + "})())"
     out = subprocess.run(["osascript", "-l", "JavaScript", "-"], input=src, capture_output=True, text=True, timeout=30)
     if out.returncode:
         raise AssertionError(out.stderr)
@@ -43,6 +43,32 @@ class StrideTest(unittest.TestCase):
 
     def test_numbers_that_are_none_end_too(self):
         self.assertEqual(run_js("var p = { x: NaN, z: 1, step: 0, yaw: 0, path: [[1, 1], [2, 2]] }; stride(p, 0.1); return p.path.length;") <= 1, True)
+
+
+@unittest.skipUnless(shutil.which("osascript"), "needs macOS")
+class AnswerTest(unittest.TestCase):
+    CASES = [  # what a session said last, how a yes begins, the question it names
+        ("Shall I merge it?", "Yes, go ahead.", "Shall I merge it?"),
+        ("The dry run is clean. Do you want me to change gateway.yaml now?", "Yes, go ahead.", "Do you want me to change gateway.yaml now?"),
+        ("**One question from last time:** does the mouse turn your view? I still haven't tested that.", "Yes.", "One question from last time: does the mouse turn your view?"),
+        ("Did the parcel arrive?\nAnd is it all right if I close the ticket?", "Yes, go ahead.", "And is it all right if I close the ticket?"),
+        ("Tell me when you are ready.", "Yes, go ahead.", None),
+        ("", "Yes, go ahead.", None),
+    ]
+
+    def test_yes_says_what_it_answers_and_is_a_go_ahead_only_where_one_was_asked_for(self):
+        got = run_js("return %s.map(function (q) { return RULES.answers(q); });" % json.dumps([c[0] for c in self.CASES]))
+        for (said, begins, names), answers in zip(self.CASES, got):
+            yes = dict(answers)["Yes"]
+            self.assertTrue(yes.startswith(begins + " ("), (said, yes))
+            self.assertTrue(yes.endswith("ask me in your own window.)"), yes)          # however it begins, it reaches no further
+            for name, text in answers:
+                self.assertEqual("(To your question \u201c%s\u201d)" % names in text if names else "To your question" not in text, True, (name, text))
+
+    def test_a_long_question_is_cut(self):
+        text = run_js("return RULES.answers(%s)[1][1];" % json.dumps("Should I " + "really " * 90 + "do it?"))
+        self.assertLess(len(text), 260)
+        self.assertTrue(text.endswith("do it?\u201d)"), text)
 
 
 if __name__ == "__main__":
